@@ -13,18 +13,36 @@ CURRENT_USERNAME="admin"
 HAS_CREDENTIALS="false"
 
 if [ -f "$CONFIG_FILE" ]; then
-    ALT_UI=$(grep -E "^WebUI\\\\AlternativeUIEnabled=" "$CONFIG_FILE" 2>/dev/null | head -1 | cut -d'=' -f2 | tr -d ' \r\n')
+    # qBittorrent 5.x 使用 [WebUI] 裸键，旧版本使用 [Preferences] WebUI\...。
+    # 同时读取两种写法，并让 [WebUI] 的规范键优先。
+    read_webui_key() {
+        awk -v key="$1" '
+            /^\[/ { in_webui = ($0 == "[WebUI]"); in_preferences = ($0 == "[Preferences]"); next }
+            in_webui {
+                prefix = key "="
+                if (index($0, prefix) == 1) canonical = substr($0, length(prefix) + 1)
+                next
+            }
+            in_preferences {
+                prefix = "WebUI\\" key "="
+                if (index($0, prefix) == 1) legacy = substr($0, length(prefix) + 1)
+            }
+            END { print (canonical != "" ? canonical : legacy) }
+        ' "$CONFIG_FILE" 2>/dev/null | tr -d ' \r\n'
+    }
+
+    ALT_UI=$(read_webui_key "AlternativeUIEnabled")
     if [ "$ALT_UI" = "true" ]; then
         CURRENT_UI_TYPE="vuetorrent"
     elif [ "$ALT_UI" = "false" ]; then
         CURRENT_UI_TYPE="native"
     fi
 
-    CURRENT_USERNAME=$(grep -E "^WebUI\\\\Username=" "$CONFIG_FILE" 2>/dev/null | head -1 | cut -d'=' -f2 | tr -d ' \r\n')
+    CURRENT_USERNAME=$(read_webui_key "Username")
     CURRENT_USERNAME="${CURRENT_USERNAME:-admin}"
 
     # 检测是否已有凭据（用户名+密码哈希都存在）
-    CURRENT_PASS=$(grep -E "^WebUI\\\\Password_PBKDF2=" "$CONFIG_FILE" 2>/dev/null | head -1 | cut -d'=' -f2- | tr -d ' \r\n')
+    CURRENT_PASS=$(read_webui_key "Password_PBKDF2")
     if [ -n "$CURRENT_PASS" ]; then
         HAS_CREDENTIALS="true"
     fi

@@ -10,6 +10,8 @@
 
 本测试覆盖：
   A. cmd/install_callback 的配置合并 awk（端口保留、键写进正确的段）
+  B. cmd/config_callback 的 UI 切换 awk（规范键/历史键都不能漏）
+  C. cmd/config_init 的当前 UI 与凭据读取（规范键优先）
 
 Rust 网关与 MCP 的配置解析由 gateway/src/qbt_config.rs 和 gateway/src/mcp.rs
 的单元测试覆盖。
@@ -129,10 +131,111 @@ def test_install_merge():
 
 
 
+# ---------------------------------------------------------------------------
+# B. config_callback 的 UI 切换 awk
+# ---------------------------------------------------------------------------
+def extract_config_awk():
+    src = open(os.path.join(REPO, "cmd", "config_callback"), encoding="utf-8").read()
+    start = src.index("awk -v alt_ui=")
+    body_start = src.index("'", start) + 1
+    body_end = src.index("' \"$CONFIG_FILE\"", body_start)
+    return src[body_start:body_end]
+
+
+def run_config_merge(awk_body, config_text, alt_ui="false", root="/ui/vuetorrent",
+                     wizard_user="", wizard_pass=""):
+    tmp = tempfile.mkdtemp(prefix="qbt-config-")
+    try:
+        conf = os.path.join(tmp, "qBittorrent.conf")
+        script = os.path.join(tmp, "config.awk")
+        with open(conf, "w", encoding="utf-8") as f:
+            f.write(config_text)
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(awk_body)
+        r = subprocess.run(
+            ["awk", "-v", "alt_ui=" + alt_ui, "-v", "addr=0.0.0.0",
+             "-v", "lha=false", "-v", "wizard_user=" + wizard_user,
+             "-v", "wizard_pass=" + wizard_pass, "-v", "root=" + root,
+             "-f", script, conf],
+            capture_output=True, text=True)
+        return r.stdout, r.stderr
+    finally:
+        subprocess.run(["rm", "-rf", tmp])
+
+
+def test_config_callback():
+    awk = extract_config_awk()
+
+    out, _ = run_config_merge(awk, CANONICAL, alt_ui="false")
+    webui = section_body(out, "WebUI")
+    check("B1 规范 UI 键切换为 native", re.search(r'^AlternativeUIEnabled=false$', webui, re.M) is not None, webui)
+    check("B1 规范段内不产生 WebUI\\ 死键", "WebUI\\" not in webui, webui)
+    check("B1 切换 native 保留 RootFolder", "RootFolder=/ui/vuetorrent" in webui, webui)
+
+    out2, _ = run_config_merge(awk, LEGACY, alt_ui="false")
+    check("B2 历史 UI 键切换为 native", "WebUI\\AlternativeUIEnabled=false" in out2, out2)
+    check("B2 历史配置同时补出规范 [WebUI] 段", "AlternativeUIEnabled=false" in section_body(out2, "WebUI"), out2)
+
+    out3, _ = run_config_merge(awk, CANONICAL, alt_ui="true", root="/new/vuetorrent")
+    check("B3 切回 VueTorrent 更新规范 RootFolder", "RootFolder=/new/vuetorrent" in section_body(out3, "WebUI"), out3)
+
+    tightened = CANONICAL.replace("Address=0.0.0.0", "Address=127.0.0.1") + "LocalHostAuth=true\n"
+    out4, _ = run_config_merge(awk, tightened, alt_ui="false")
+    webui4 = section_body(out4, "WebUI")
+    check("B4 保留用户收紧的 Address", "Address=127.0.0.1" in webui4, webui4)
+    check("B4 保留用户收紧的 LocalHostAuth", "LocalHostAuth=true" in webui4, webui4)
+
+    bare = "[BitTorrent]\nSession\\DefaultSavePath=/old/\n\n[RSS]\nAutoDownloader\\DownloadRepacks=true\n"
+    out5, _ = run_config_merge(awk, bare, alt_ui="false")
+    webui5 = section_body(out5, "WebUI")
+    check("B5 缺少 [WebUI] 时创建规范段", "AlternativeUIEnabled=false" in webui5, webui5)
+    check("B5 新规范段不写历史前缀", "WebUI\\AlternativeUIEnabled=" not in out5, out5)
+
+
+# ---------------------------------------------------------------------------
+# C. config_init 的当前 UI / 凭据读取
+# ---------------------------------------------------------------------------
+def run_config_init(config_text):
+    tmp = tempfile.mkdtemp(prefix="qbt-config-init-")
+    try:
+        config_dir = os.path.join(tmp, "qBittorrent", "config")
+        os.makedirs(config_dir)
+        with open(os.path.join(config_dir, "qBittorrent.conf"), "w", encoding="utf-8") as f:
+            f.write(config_text)
+        env = os.environ.copy()
+        env["TRIM_PKGVAR"] = tmp
+        r = subprocess.run(
+            ["bash", os.path.join(REPO, "cmd", "config_init")],
+            capture_output=True, text=True, env=env)
+        return r.stdout, r.stderr
+    finally:
+        subprocess.run(["rm", "-rf", tmp])
+
+
+def test_config_init():
+    canonical = CANONICAL.replace("AlternativeUIEnabled=true", "AlternativeUIEnabled=false")
+    canonical += "Username=admin\nPassword_PBKDF2=@ByteArray(test)\n"
+    out, _ = run_config_init(canonical)
+    check("C1 规范键读出 native", "wizard_ui_type=native" in out, out)
+    check("C1 规范键读出已有凭据", "wizard_has_credentials=true" in out, out)
+
+    legacy = LEGACY.replace("WebUI\\AlternativeUIEnabled=true", "WebUI\\AlternativeUIEnabled=false")
+    legacy += "WebUI\\Username=admin\nWebUI\\Password_PBKDF2=@ByteArray(test)\n"
+    out2, _ = run_config_init(legacy)
+    check("C2 历史键读出 native", "wizard_ui_type=native" in out2, out2)
+    check("C2 历史键读出已有凭据", "wizard_has_credentials=true" in out2, out2)
+
+    mixed = LEGACY.replace("WebUI\\AlternativeUIEnabled=true", "WebUI\\AlternativeUIEnabled=true")
+    mixed += "\n[WebUI]\nAlternativeUIEnabled=false\nUsername=admin\nPassword_PBKDF2=@ByteArray(test)\n"
+    out3, _ = run_config_init(mixed)
+    check("C3 规范键优先于历史键", "wizard_ui_type=native" in out3, out3)
+
+
+
 def main():
     print("qBittorrent.conf 键名写法兼容性回归测试")
     print("=" * 62)
-    for fn in (test_install_merge,):
+    for fn in (test_install_merge, test_config_callback, test_config_init):
         print(fn.__name__ + "  " + (fn.__doc__ or "").strip())
         fn()
     print("=" * 62)
