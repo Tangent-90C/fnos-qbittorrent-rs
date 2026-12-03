@@ -97,6 +97,8 @@ def test_http(binary):
         assert "/app/qbittorrent/img/a.png" in home
         assert "window.__qbtToken=" in home
         assert "qb-boot" in home
+        assert "window.__qbFnOS=" in home
+        assert "data-qb-fnos-path-picker" in home
         assert api["path"] == "/api/v2/torrents/info"
         assert api["host"] == f"127.0.0.1:{port}"
         assert api["origin"] == f"http://127.0.0.1:{port}"

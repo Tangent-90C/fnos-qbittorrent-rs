@@ -71,6 +71,7 @@ jobs:
           set -euo pipefail
           node scripts/test_update_check.js
           node scripts/test_boot_ready.js
+          node scripts/test_path_picker.js
           TESTS="
             scripts/test_main_start_recovery.py
             scripts/test_config_key_forms.py

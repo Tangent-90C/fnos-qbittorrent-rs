@@ -4,6 +4,11 @@ const COMPAT_SCRIPT: &str = include_str!("../../app/ui/gateway/compat.js");
 const SYS_LANG_TEMPLATE: &str = include_str!("../../app/ui/gateway/sys-lang.js");
 const BOOT_PLACEHOLDER: &str = include_str!("../../app/ui/gateway/boot.html");
 const INJECT_TEMPLATE: &str = include_str!("../../app/ui/gateway/inject.js");
+const PATH_PICKER_SCRIPT: &str = concat!(
+    "<script>",
+    include_str!("../../app/ui/gateway/path-picker.js"),
+    "</script>"
+);
 const UPDATE_CHECK_JS: &str = include_str!("../../app/ui/update-check.js");
 
 const SUPPORTED_LOCALES: &[&str] = &[
@@ -31,10 +36,11 @@ pub fn injection_script(version: &str, arch: &str, prefix: &str) -> String {
 
 pub fn head_scripts(raw_language: &str, version: &str, arch: &str, prefix: &str) -> String {
     format!(
-        "{}{}{}",
+        "{}{}{}{}",
         system_language_script(raw_language),
         COMPAT_SCRIPT,
-        injection_script(version, arch, prefix)
+        injection_script(version, arch, prefix),
+        PATH_PICKER_SCRIPT
     )
 }
 
@@ -57,6 +63,17 @@ mod tests {
         assert!(!script.contains("__QB_UPDATE_CHECK__"));
         assert!(script.contains("5.3.1.1"));
         assert!(script.contains("/app/qbittorrent"));
+    }
+
+    #[test]
+    fn head_scripts_include_path_picker_after_bridge() {
+        let script = head_scripts("zh-CN", "5.3.1.0", "amd64", "/app/qbittorrent");
+        let bridge = script.find("window.__qbFnOS=").expect("fnOS bridge export");
+        let picker = script
+            .find("data-qb-fnos-path-picker")
+            .expect("path picker script");
+        assert!(bridge < picker);
+        assert!(!script.contains("__QB_UPDATE_CHECK__"));
     }
 
     #[test]
