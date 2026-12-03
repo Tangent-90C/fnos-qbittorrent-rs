@@ -38,7 +38,7 @@
     ]
   },
   {
-    "stepTitle": "📁 下载目录说明",
+    "stepTitle": "📁 设置下载目录",
     "items": [
       {
         "type": "tips",
@@ -50,11 +50,23 @@
       },
       {
         "type": "tips",
-        "helpText": "🎯 <b>更改下载目录：</b>安装后进入 qBittorrent 应用页面，点击顶部文件夹按钮，即可通过飞牛文件选择器重新选择下载保存目录"
+        "helpText": "🎯 <b>更改下载目录：</b>安装后可在应用页面内使用文件选择器重新选择下载保存目录"
+      },
+      {
+        "type": "text",
+        "field": "wizard_save_path",
+        "label": "下载保存目录（可选修改）",
+        "initValue": "/vol1/@appshare/qbittorrent/downloads/",
+        "rules": [
+          {
+            "required": true,
+            "message": "请输入下载保存目录"
+          }
+        ]
       },
       {
         "type": "tips",
-        "helpText": "💡 下载的文件将直接保存到默认目录；默认目录会在启动时自动创建"
+        "helpText": "💡 下载的文件将直接保存到此目录；默认目录会在启动时自动创建"
       }
     ]
   },

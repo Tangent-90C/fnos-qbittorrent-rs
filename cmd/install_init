@@ -13,7 +13,6 @@ log_error() {
     fi
 }
 
-# 安装向导不再收集原始路径；保留环境变量兼容旧版/CLI，默认使用应用共享目录。
 SAVE_PATH="${wizard_save_path:-/vol1/@appshare/qbittorrent/downloads/}"
 
 echo "Checking save path: $SAVE_PATH"
