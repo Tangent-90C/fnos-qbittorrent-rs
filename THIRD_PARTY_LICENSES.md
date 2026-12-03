@@ -28,7 +28,7 @@
 ## 3. Rust qBittorrent Gateway（网关 / MCP / 生命周期工具）
 
 - **组件**：`qbittorrent-gateway`（FNOS 包内 `app/bin/qbittorrent-gateway`）
-- **源码**：本仓库 [`gateway/`](https://github.com/sushazhi/fnos-qbittorrent/tree/main/gateway)
+- **源码**：本仓库 [`gateway/`](https://github.com/Tangent-90C/fnos-qbittorrent-rs/tree/main/gateway)
 - **许可证**：GPL-2.0
 - **构建方式**：使用 Rust 的 `x86_64-unknown-linux-musl` / `aarch64-unknown-linux-musl` target 静态编译，不依赖 Python 运行时。
 - **第三方 Rust crates**：依赖版本由 `gateway/Cargo.lock` 固定，每个 crate 的上游许可证（MIT、Apache-2.0 或其双许可）继续适用；对应源代码可从 [crates.io](https://crates.io/) 按锁文件中的名称与版本获取，也可由 Cargo 使用同一 `Cargo.lock` 重新下载。
@@ -37,7 +37,7 @@
 ## 4. 本项目（qBittorrent for fnOS 包装层）
 
 - **许可证**：GPL-2.0
-- **源代码**：<https://github.com/sushazhi/fnos-qbittorrent>
+- **源代码**：<https://github.com/Tangent-90C/fnos-qbittorrent-rs>
 - **许可证全文**：随包提供于 `LICENSE`
 
 ---

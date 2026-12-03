@@ -1,4 +1,4 @@
-# fnos-qbittorrent 文档
+# fnos-qbittorrent-rs 文档
 
 ## 官方 fnOS 开发文档（权威来源）
 

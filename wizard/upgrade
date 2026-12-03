@@ -29,11 +29,11 @@
       },
       {
         "type": "tips",
-        "helpText": "🔗 <b>版本更新内容：</b><a href='https://github.com/sushazhi/fnos-qbittorrent/releases' target='_blank'>查看更新日志</a>"
+        "helpText": "🔗 <b>版本更新内容：</b><a href='https://github.com/Tangent-90C/fnos-qbittorrent-rs/releases' target='_blank'>查看更新日志</a>"
       },
       {
         "type": "tips",
-        "helpText": "⚠️ <b>遇到问题？</b><a href='https://github.com/sushazhi/fnos-qbittorrent/issues' target='_blank'>报告问题</a>"
+        "helpText": "⚠️ <b>遇到问题？</b><a href='https://github.com/Tangent-90C/fnos-qbittorrent-rs/issues' target='_blank'>报告问题</a>"
       }
     ]
   }

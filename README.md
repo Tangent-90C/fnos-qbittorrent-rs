@@ -274,7 +274,7 @@ qBittorrent WebUI API 有 100+ 端点，除上述专属工具外，`qb_api_reque
 
 ## 📋 更新日志
 
-详见 [GitHub Releases](https://github.com/sushazhi/fnos-qbittorrent/releases)
+详见 [GitHub Releases](https://github.com/Tangent-90C/fnos-qbittorrent-rs/releases)
 
 
 
@@ -306,7 +306,7 @@ qBittorrent WebUI API 有 100+ 端点，除上述专属工具外，`qb_api_reque
 ## 📁 项目结构
 
 ```
-fnos-qbittorrent/
+fnos-qbittorrent-rs/
 ├── app/
 │   ├── bin/
 │   │   ├── qbittorrent-nox        # qBittorrent守护进程

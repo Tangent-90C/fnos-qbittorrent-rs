@@ -38,8 +38,8 @@ function qbtApiFetch(url, options) {
   const CONFIG = {
     currentVersion: window.QBITTORRENT_APP_VERSION || '5.1.4',
     currentArch: window.QBITTORRENT_APP_ARCH || 'unknown',
-    repoOwner: 'sushazhi',
-    repoName: 'fnos-qbittorrent',
+    repoOwner: 'Tangent-90C',
+    repoName: 'fnos-qbittorrent-rs',
     checkInterval: 24 * 60 * 60 * 1000
   };
 

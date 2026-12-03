@@ -16,7 +16,7 @@
       },
       {
         "type": "tips",
-        "helpText": "🐛 <b>问题反馈：</b><a href='https://github.com/sushazhi/fnos-qbittorrent/issues' target='_blank'>GitHub Issues</a>"
+        "helpText": "🐛 <b>问题反馈：</b><a href='https://github.com/Tangent-90C/fnos-qbittorrent-rs/issues' target='_blank'>GitHub Issues</a>"
       }
     ]
   },

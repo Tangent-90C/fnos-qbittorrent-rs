@@ -27,7 +27,7 @@ use tar::Archive;
 use tokio::{io::AsyncWriteExt, task::JoinHandle, time::timeout};
 use url::Url;
 
-const UPDATE_REPO: &str = "sushazhi/fnos-qbittorrent";
+const UPDATE_REPO: &str = "Tangent-90C/fnos-qbittorrent-rs";
 const UPDATE_API: &str = "https://api.github.com";
 const UPDATE_MIRRORS: &[&str] = &[
     "https://gh-proxy.com/",

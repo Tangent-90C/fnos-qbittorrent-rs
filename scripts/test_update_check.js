@@ -6,6 +6,9 @@ const vm = require('vm');
 
 const root = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'app', 'ui', 'update-check.js'), 'utf8');
+if (!source.includes("repoOwner: 'Tangent-90C'") || !source.includes("repoName: 'fnos-qbittorrent-rs'")) {
+  throw new Error('update-check.js must target Tangent-90C/fnos-qbittorrent-rs');
+}
 const match = source.match(/function compareVersions\(current, latest\) \{[\s\S]*?\n  \}/);
 if (!match) throw new Error('compareVersions function not found');
 

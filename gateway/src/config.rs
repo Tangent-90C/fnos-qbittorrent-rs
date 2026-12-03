@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_PREFIX: &str = "/app/qbittorrent";
-pub const DEFAULT_UPDATE_REPO: &str = "sushazhi/fnos-qbittorrent";
+pub const DEFAULT_UPDATE_REPO: &str = "Tangent-90C/fnos-qbittorrent-rs";
 pub const DEFAULT_VERSION: &str = "0.0.0";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,7 +244,7 @@ mod tests {
             Some(PathBuf::from("/tmp/qbt/config/qBittorrent.conf"))
         );
         assert_eq!(config.prefix, DEFAULT_PREFIX);
-        assert_eq!(config.update_repo, DEFAULT_UPDATE_REPO);
+        assert_eq!(config.update_repo, "Tangent-90C/fnos-qbittorrent-rs");
         assert!(!config.current_version.is_empty());
         assert!(!config.current_arch.is_empty());
     }
