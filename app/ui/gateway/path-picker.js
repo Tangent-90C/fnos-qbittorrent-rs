@@ -135,8 +135,8 @@
     style.id = "__qbFnosPathPickerStyle";
     style.textContent = [
       ".qb-fnos-path-field .v-field__input{min-width:0;}",
-      ".qb-fnos-path-picker{flex:0 0 auto;margin-left:4px;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--v-theme-on-surface,#1f2937);cursor:pointer;}",
-      ".qb-fnos-path-picker .v-icon{width:20px;height:20px;font-size:20px;}",
+      ".qb-fnos-path-picker{flex:0 0 auto;align-self:center;justify-content:center;margin-left:8px;width:40px;height:40px;min-width:40px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--v-theme-on-surface,#1f2937);cursor:pointer;}",
+      ".qb-fnos-path-picker .v-icon{width:24px;height:24px;font-size:24px;}",
       ".qb-fnos-path-picker:hover{background:var(--v-theme-surface-variant,rgba(128,128,128,.12));}",
       ".qb-fnos-path-picker:disabled{opacity:.5;cursor:not-allowed;}"
     ].join("");
