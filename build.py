@@ -576,7 +576,8 @@ def main():
     if not os.path.isfile(gateway_binary):
         log("ERROR: Rust 网关不存在: %s" % gateway_binary, "red")
         sys.exit(1)
-    gateway_err = verify_file(gateway_binary, "static_elf", arch)
+    # fnOS 基于 Debian，网关使用 glibc 动态链接；qBittorrent 仍使用官方静态二进制。
+    gateway_err = verify_file(gateway_binary, "elf", arch)
     if gateway_err:
         log("ERROR: Rust 网关校验失败: %s" % gateway_err, "red")
         sys.exit(1)

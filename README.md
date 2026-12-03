@@ -2,6 +2,8 @@
 
 **功能强大的BitTorrent下载工具**，飞牛NAS版，接入统一网关。
 
+> 📌 本项目基于原作者 [@sushazhi](https://github.com/sushazhi) 的 [fnos-qbittorrent](https://github.com/sushazhi/fnos-qbittorrent) 改写，主要变更是将原 Python 网关重写为零 Python 运行时的 Rust 网关。感谢原项目的安装打包、统一网关接入与功能设计。
+
 ![qBittorrent](https://img.shields.io/badge/qBittorrent-5.3.1.0-blue?style=flat-square&logo=qbittorrent)
 ![VueTorrent](https://img.shields.io/badge/VueTorrent-2.37.0-purple?style=flat-square&logo=vue.js)
 ![Platform](https://img.shields.io/badge/Platform-fnOS_1.1.31+-green?style=flat-square&logo=nas)
@@ -25,6 +27,7 @@
 | 🛡️ **IP过滤** | 支持IP过滤列表和加密协议 |
 | 🔔 **更新检测** | 自动检测GitHub最新版本，VueTorrent与原生WebUI均支持，按架构匹配 |
 | 🔄 **动态端口** | WebUI改端口后代理自动跟随，无需重启 |
+| 🪶 **零 Python 运行时** | Rust 网关面向 Debian glibc 构建，无需 Python 解释器及其标准库，显著降低常驻内存 |
 | 🤖 **MCP AI 接入** | 内置 MCP Server，DeepSeek Harness / Hermes / QwenPaw / OpenClaw 等 AI 客户端可直接管理下载任务 |
 
 ---
@@ -59,6 +62,24 @@ Rust 网关功能：
 - Tokio 异步并发处理，限制同时连接数
 - 统一更新检测脚本注入（`update-check.js`），VueTorrent（构建注入）与原生WebUI（网关注入）共用
 
+### 🪶 零 Python 运行时，更低内存开销
+
+Rust 网关针对 fnOS 的 Debian / glibc 环境编译，运行时不依赖 Python 解释器、标准库和第三方 Python 包。相比 Python 网关，常驻内存更低，也减少了系统运行时依赖和启动时需要加载的组件。
+
+本地 NAS 空闲场景下的 RSS 实测对比（不包含 fnOS 系统网关）：
+
+| 组件 | Python 网关版 | Rust 网关版 | 变化 |
+|------|-------------:|-----------:|------:|
+| 网关进程 | 29.9 MiB | **7.1 MiB** | **减少约 76%** |
+| 应用全套常驻进程 | 68.7 MiB | **52.2 MiB** | **减少约 24%** |
+
+主要优势：
+
+- **更低常驻内存**：无需为解释器、标准库和 Python 网关额外保留约 30 MiB 内存。
+- **更少运行时依赖**：安装包不包含 `.py` 文件，也不需要目标系统预装 Python。
+- **启动更轻量**：网关直接进入服务监听，减少解释器启动和模块加载开销。
+- **维护面更小**：不依赖 Python 解释器及第三方包版本，降低运行时升级与兼容性成本。
+
 ---
 
 ## 📦 安装与更新
@@ -82,24 +103,24 @@ appcenter-cli install-local qbittorrent-5.3.1.0-arm64.fpk
 
 ## 🏗️ 本地构建
 
-统一使用跨平台 Python 构建脚本 `build.py`，**在 Windows / Linux / macOS 上命令一致**，仅需 Python 3.8+。Python 仅用于本地构建，fnOS 运行包不包含 Python。编译 Rust musl 网关需要目标架构的 musl C linker（Linux 可安装 `musl-tools`），也可使用 `cargo zigbuild`。
+统一使用跨平台 Python 构建脚本 `build.py`，**在 Windows / Linux / macOS 上命令一致**，仅需 Python 3.8+。Python 仅用于本地构建，fnOS 运行包不包含 Python。Rust 网关面向 fnOS 的 Debian / glibc 环境编译，amd64 使用 `x86_64-unknown-linux-gnu`，ARM64 使用 `aarch64-unknown-linux-gnu`。
 
 ```bash
-# 先编译目标架构的 Rust musl 网关（amd64 示例）
-rustup target add x86_64-unknown-linux-musl
+# 先编译目标架构的 Rust glibc 网关（amd64 示例）
+rustup target add x86_64-unknown-linux-gnu
 cargo build --manifest-path gateway/Cargo.toml --locked --release \
-  --target x86_64-unknown-linux-musl
+  --target x86_64-unknown-linux-gnu
 
-# 使用预编译网关打包（arm64 示例）
-rustup target add aarch64-unknown-linux-musl
+# 使用预编译网关打包（arm64 示例，需配置 ARM64 交叉链接器）
+rustup target add aarch64-unknown-linux-gnu
 cargo build --manifest-path gateway/Cargo.toml --locked --release \
-  --target aarch64-unknown-linux-musl
+  --target aarch64-unknown-linux-gnu
 python build.py --arch arm64 \
-  --gateway-binary gateway/target/aarch64-unknown-linux-musl/release/qbittorrent-gateway
+  --gateway-binary gateway/target/aarch64-unknown-linux-gnu/release/qbittorrent-gateway
 
 # 强制重新下载所有依赖
 python build.py --arch amd64 \
-  --gateway-binary gateway/target/x86_64-unknown-linux-musl/release/qbittorrent-gateway --force
+  --gateway-binary gateway/target/x86_64-unknown-linux-gnu/release/qbittorrent-gateway --force
 ```
 
 **参数说明**：
@@ -113,7 +134,7 @@ python build.py --arch amd64 \
 
 **构建特性**：
 - **版本锁定**：从 `upstream-versions.json` 读取 qBittorrent 5.3.1 / libtorrent 2.1.3、VueTorrent 2.37.0、fnpack 1.2.3 及官方 SHA256，不查询 `latest`
-- **严格校验**：所有下载及缓存命中均校验 SHA256；qBittorrent 与 Rust 网关必须为匹配架构的静态 ELF
+- **严格校验**：所有下载及缓存命中均校验 SHA256；qBittorrent 必须为匹配架构的静态 ELF，Rust 网关必须为匹配架构的 glibc ELF
 - **零 Python 运行时**：复制 `qbittorrent-gateway` 与 `app/ui/gateway/` 资源，并断言运行目录没有 `.py` 文件
 - **跨平台**：自动选择当前开发机的官方 fnpack 工具
 - **更新检测**：VueTorrent 与原生 WebUI 共用 `app/ui/update-check.js`
@@ -356,13 +377,14 @@ fnos-qbittorrent-rs/
 
 | 项目 | 说明 | 许可证 |
 |------|------|--------|
+| [**sushazhi/fnos-qbittorrent**](https://github.com/sushazhi/fnos-qbittorrent) | 本项目原始项目与上游，提供 fnOS 安装打包、统一网关接入及 Python 网关实现 | [GPL-2.0](https://github.com/sushazhi/fnos-qbittorrent/blob/master/LICENSE) |
 | [**qBittorrent**](https://github.com/qbittorrent/qBittorrent) | 核心 BT 下载引擎 (`qbittorrent-nox`) | [GPL-2.0](https://github.com/qbittorrent/qBittorrent/blob/master/COPYING) |
 | [**VueTorrent**](https://github.com/VueTorrent/VueTorrent) | 现代 WebUI 界面 | [MIT](https://github.com/VueTorrent/VueTorrent/blob/master/LICENSE) |
-| [**Rust qBittorrent Gateway**](gateway/) | 统一网关、MCP 服务与生命周期工具 | [GPL-2.0](LICENSE) |
 | [**userdocs/qbittorrent-nox-static**](https://github.com/userdocs/qbittorrent-nox-static) | 静态编译的 qBittorrent-nox 二进制 | [GPL-2.0](https://github.com/userdocs/qbittorrent-nox-static/blob/main/LICENSE) |
 
 ### 致谢
 
+- [@sushazhi](https://github.com/sushazhi) — 创建并维护原始 [fnos-qbittorrent](https://github.com/sushazhi/fnos-qbittorrent) 项目，为本项目提供基础
 - [@userdocs](https://github.com/userdocs) — 提供跨平台静态编译的 qBittorrent-nox
 - [@VueTorrent](https://github.com/VueTorrent) — 优秀的现代化 qBittorrent WebUI
 
@@ -370,6 +392,6 @@ fnos-qbittorrent-rs/
 
 ## 📄 许可证
 
-本项目基于 [GPL-2.0](LICENSE) 许可证开源。
+本项目基于 [GPL-2.0](LICENSE) 许可证开源，继承并改写自 [@sushazhi 的 fnos-qbittorrent](https://github.com/sushazhi/fnos-qbittorrent)。
 
 本项目包含 [qBittorrent](https://github.com/qbittorrent/qBittorrent)（GPL-2.0）及 [VueTorrent](https://github.com/VueTorrent/VueTorrent)（MIT）的分发版本。
