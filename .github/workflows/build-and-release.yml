@@ -64,7 +64,7 @@ jobs:
                         (qbt['version'], qbt['release_tag'], vue['version'], fnpack['version']))
           PY
           echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
-          echo "Pinned qBittorrent ${QBT_VER} / VueTorrent ${VUE_VER} / fnpack ${FNPACK_VER}"
+          echo "Pinned versions validated"
 
       - name: Run local regression tests
         run: |
