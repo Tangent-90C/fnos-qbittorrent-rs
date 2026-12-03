@@ -29,11 +29,11 @@ pub enum UpdateError {
 impl QbtConfig {
     pub fn parse(text: &str) -> Self {
         let mut section = String::new();
-        let (mut canonical_port, mut legacy_port) = (None, None);
-        let (mut canonical_api_key, mut canonical_web_api_key) = (None, None);
-        let (mut legacy_api_key, mut legacy_web_api_key) = (None, None);
-        let (mut canonical_alt_ui, mut legacy_alt_ui) = (None, None);
-        let (mut canonical_root, mut legacy_root) = (None, None);
+        let mut port = None;
+        let mut api_key = None;
+        let mut web_api_key = None;
+        let mut alternative_ui_enabled = None;
+        let mut root_folder = None;
 
         for line in text.split_inclusive('\n') {
             let content = line_content(line);
@@ -41,68 +41,38 @@ impl QbtConfig {
                 section = name.to_string();
                 continue;
             }
+            if section != "WebUI" {
+                continue;
+            }
             let Some((key, value)) = assignment(content) else {
                 continue;
             };
-
-            if section == "WebUI" {
-                match key {
-                    "Port" => {
-                        canonical_port.get_or_insert(value);
-                    }
-                    "APIKey" => {
-                        canonical_api_key.get_or_insert(value);
-                    }
-                    "WebAPIKey" => {
-                        canonical_web_api_key.get_or_insert(value);
-                    }
-                    "AlternativeUIEnabled" => {
-                        canonical_alt_ui.get_or_insert(value);
-                    }
-                    "RootFolder" => {
-                        canonical_root.get_or_insert(value);
-                    }
-                    _ => {}
+            match key {
+                "Port" => {
+                    port.get_or_insert(value);
                 }
-            }
-
-            if let Some(legacy_key) = key.strip_prefix("WebUI\\") {
-                match legacy_key {
-                    "Port" => {
-                        legacy_port.get_or_insert(value);
-                    }
-                    "APIKey" => {
-                        legacy_api_key.get_or_insert(value);
-                    }
-                    "WebAPIKey" => {
-                        legacy_web_api_key.get_or_insert(value);
-                    }
-                    "AlternativeUIEnabled" => {
-                        legacy_alt_ui.get_or_insert(value);
-                    }
-                    "RootFolder" => {
-                        legacy_root.get_or_insert(value);
-                    }
-                    _ => {}
+                "APIKey" => {
+                    api_key.get_or_insert(value);
                 }
+                "WebAPIKey" => {
+                    web_api_key.get_or_insert(value);
+                }
+                "AlternativeUIEnabled" => {
+                    alternative_ui_enabled.get_or_insert(value);
+                }
+                "RootFolder" => {
+                    root_folder.get_or_insert(value);
+                }
+                _ => {}
             }
         }
 
-        let port = canonical_port
-            .or(legacy_port)
+        let port = port
             .and_then(|value| value.parse::<u16>().ok())
             .filter(|port| *port > 0);
-        let api_key = canonical_api_key
-            .or(canonical_web_api_key)
-            .or(legacy_api_key)
-            .or(legacy_web_api_key)
-            .unwrap_or_default()
-            .to_string();
-        let alternative_ui_enabled = canonical_alt_ui.or(legacy_alt_ui).map(str::to_string);
-        let root_folder = canonical_root
-            .or(legacy_root)
-            .unwrap_or_default()
-            .to_string();
+        let api_key = api_key.or(web_api_key).unwrap_or_default().to_string();
+        let alternative_ui_enabled = alternative_ui_enabled.map(str::to_string);
+        let root_folder = root_folder.unwrap_or_default().to_string();
 
         Self {
             text: text.to_string(),
@@ -155,10 +125,10 @@ impl QbtConfig {
 
     /// Update a configuration key and return the resulting configuration text.
     ///
-    /// Bare keys and `WebUI\` keys target `[WebUI]`; both canonical and
-    /// historical WebUI forms are updated. `Session\` keys target
-    /// `[BitTorrent]`, while `Downloads\` and `General\` keys target
-    /// `[Preferences]`. Other already-present keys are updated in place.
+    /// Bare keys target `[WebUI]`. `Session\` keys target `[BitTorrent]`, while
+    /// `Downloads\` and `General\` keys target `[Preferences]`. Other
+    /// already-present keys are updated in place. Legacy `WebUI\...` keys are
+    /// rejected; installation/upgrade migrates them to canonical bare keys.
     /// Keys and values containing CR, LF, or NUL are rejected.
     pub fn update_text(
         text: &str,
@@ -168,14 +138,7 @@ impl QbtConfig {
         validate_key(key)?;
         validate_value(value)?;
 
-        let webui_key = key.strip_prefix("WebUI\\");
-        let (lookup_key, match_legacy_webui) = match webui_key {
-            Some(key) => (key, true),
-            None if !key.contains('\\') => (key, true),
-            None => (key, false),
-        };
-        let target_section = target_section(key, webui_key);
-        let legacy_key = match_legacy_webui.then(|| format!("WebUI\\{lookup_key}"));
+        let target_section = target_section(key);
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
         let mut output: Vec<String> = lines.iter().map(|line| (*line).to_string()).collect();
         let mut section = String::new();
@@ -190,16 +153,10 @@ impl QbtConfig {
             let Some((existing_key, _)) = assignment(content) else {
                 continue;
             };
-            let canonical_match =
-                target_section == Some("WebUI") && section == "WebUI" && existing_key == lookup_key;
-            let legacy_match = legacy_key.as_deref() == Some(existing_key);
-            let named_match = target_section.is_none()
-                || (target_section.is_some_and(|target| target != "WebUI")
-                    && section == target_section.unwrap_or_default());
-            let key_match = if match_legacy_webui {
-                canonical_match || legacy_match
-            } else {
-                named_match && existing_key == lookup_key
+            let key_match = match target_section {
+                Some("WebUI") => section == "WebUI" && existing_key == key,
+                Some(target) => section == target && existing_key == key,
+                None => existing_key == key,
             };
             if key_match {
                 output[index] = format!("{existing_key}={value}{}", line_ending(line));
@@ -223,7 +180,7 @@ impl QbtConfig {
             if insertion > 0 && line_ending(&output[insertion - 1]).is_empty() {
                 output[insertion - 1].push_str(newline);
             }
-            let mut new_line = format!("{lookup_key}={value}");
+            let mut new_line = format!("{key}={value}");
             if insertion < output.len() || text.ends_with('\n') || text.ends_with('\r') {
                 new_line.push_str(newline);
             }
@@ -242,7 +199,7 @@ impl QbtConfig {
         output.push_str(insert_section);
         output.push(']');
         output.push_str(newline);
-        output.push_str(lookup_key);
+        output.push_str(key);
         output.push('=');
         output.push_str(value);
         output.push_str(newline);
@@ -270,8 +227,8 @@ impl QbtConfig {
     }
 }
 
-fn target_section(key: &str, webui_key: Option<&str>) -> Option<&'static str> {
-    if webui_key.is_some() || !key.contains('\\') {
+fn target_section(key: &str) -> Option<&'static str> {
+    if !key.contains('\\') {
         Some("WebUI")
     } else {
         match key.split_once('\\').map(|(prefix, _)| prefix) {
@@ -289,8 +246,8 @@ fn validate_key(key: &str) -> std::result::Result<(), UpdateError> {
     if key.is_empty() {
         return Err(UpdateError::EmptyKey);
     }
-    let logical_key = key.strip_prefix("WebUI\\").unwrap_or(key);
-    if logical_key.is_empty()
+    if key.is_empty()
+        || key.starts_with("WebUI\\")
         || key.chars().any(|character| {
             character.is_control()
                 || character.is_whitespace()
@@ -381,12 +338,12 @@ mod tests {
     }
 
     #[test]
-    fn parses_legacy_keys_and_rejects_invalid_ports() {
+    fn ignores_legacy_keys_and_rejects_invalid_ports() {
         let config = QbtConfig::parse(LEGACY);
-        assert_eq!(config.port(), Some(7777));
-        assert_eq!(config.api_key(), Some("legacy-key"));
-        assert_eq!(config.alternative_ui(), Some(false));
-        assert_eq!(config.root_folder(), Some("/legacy/ui"));
+        assert_eq!(config.port(), None);
+        assert_eq!(config.api_key(), None);
+        assert_eq!(config.alternative_ui(), None);
+        assert_eq!(config.root_folder(), None);
 
         for value in ["0", "65536", "not-a-port"] {
             let config = QbtConfig::parse(&format!("[WebUI]\nPort={value}\n"));
@@ -395,7 +352,7 @@ mod tests {
     }
 
     #[test]
-    fn canonical_section_takes_precedence_over_legacy_keys() {
+    fn canonical_section_is_used_when_legacy_keys_are_present() {
         let config = QbtConfig::parse(&format!("{LEGACY}\n{CANONICAL}"));
         assert_eq!(config.port(), Some(9090));
         assert_eq!(config.api_key(), Some("canonical-key"));
@@ -404,12 +361,10 @@ mod tests {
     }
 
     #[test]
-    fn updates_canonical_and_legacy_forms_without_losing_crlf() {
-        let input = "[Preferences]\r\nWebUI\\Port=7000\r\n[WebUI]\r\nPort=8080\r\nOther=value\r\n[Application]\r\nA=b\r\n";
+    fn updates_canonical_form_without_losing_crlf() {
+        let input = "[WebUI]\r\nPort=8080\r\nOther=value\r\n[Application]\r\nA=b\r\n";
         let updated = QbtConfig::update_text(input, "Port", "9090").unwrap();
-        assert!(updated.contains("WebUI\\Port=9090\r\n"));
         assert!(updated.contains("Port=9090\r\n"));
-        assert!(!updated.contains("Port=7000"));
         assert!(!updated.contains("Port=8080"));
         assert!(updated.contains("Other=value\r\n"));
         assert!(updated.contains("A=b\r\n"));
@@ -449,7 +404,7 @@ mod tests {
     #[test]
     fn update_refreshes_parsed_values() {
         let mut config = QbtConfig::parse(CANONICAL);
-        config.update("WebUI\\Port", "9999").unwrap();
+        config.update("Port", "9999").unwrap();
         assert_eq!(config.port(), Some(9999));
         assert!(config.as_str().contains("Port=9999"));
     }
@@ -461,6 +416,7 @@ mod tests {
             "Port\nInjected",
             "Port\0",
             "Port=evil",
+            "WebUI\\Port",
             "",
         ] {
             assert!(QbtConfig::update_text(CANONICAL, key, "9090").is_err());

@@ -48,13 +48,10 @@ rotate_logs() {
 
 read_qbt_port() {
     [ -f "$CONFIG_FILE" ] || return 0
-    # 权威写法是 [WebUI] 段里的 Port=；同时兼容历史遗留的 WebUI\Port= 形式。
-    # 老实现只认 WebUI\Port=，而 qBittorrent 自己写的是 [WebUI] 段内的 Port=，
-    # 于是用户在 WebUI 里改过的端口读不回来，启动时又被打回默认值。
+    # 安装/升级已迁移旧配置，运行时只读取 [WebUI] 段内的规范 Port 键。
     PORT_FROM_CONFIG=$(awk '
         /^\[/ { in_webui = ($0 == "[WebUI]"); next }
         in_webui && /^[ \t]*Port=/ { sub(/^[ \t]*Port=/, ""); v = $0; exit }
-        /^[ \t]*WebUI\\Port=/ { sub(/^[ \t]*WebUI\\Port=/, ""); v = $0 }
         END { if (v != "") print v }
     ' "$CONFIG_FILE" 2>/dev/null | tr -d ' \r\n')
     case "$PORT_FROM_CONFIG" in
@@ -98,9 +95,7 @@ resolve_webui_port() {
     return 1
 }
 
-# 把端口写回 qBittorrent 配置，保证重启后代理读取到的端口与 qBittorrent 一致。
-# 只改 [WebUI] 段内的 Port=，并顺手丢弃历史遗留的 WebUI\Port= 重复键：
-# 那些键落在 [WebUI] 段里会被解析成 WebUI\WebUI\Port，既无效又把配置搅乱。
+# 把端口写回 qBittorrent 规范配置，保证重启后代理与 qBittorrent 使用同一端口。
 set_config_port() {
     local port="$1"
     local tmp_file="${CONFIG_FILE}.port.$$"
@@ -113,7 +108,6 @@ set_config_port() {
             print
             next
         }
-        /^[ \t]*WebUI\\Port=/ { next }
         in_webui && /^[ \t]*Port=/ {
             if (!wrote) { print "Port=" p; wrote = 1 }
             next
@@ -127,22 +121,13 @@ set_config_port() {
     rm -f "$tmp_file"
 }
 
-# 老版本 bug 会把 WebUI\Port= 写进 [WebUI] 段，解析后变成 WebUI\WebUI\Port：
-# 既是废键，又让人误以为端口配了两处。发现就顺手规范化一次。
-normalize_config_port() {
-    [ -f "$CONFIG_FILE" ] || return 0
-    if awk '
-        /^\[/ { in_webui = ($0 == "[WebUI]"); next }
-        in_webui && /^[ \t]*WebUI\\Port=/ { found = 1 }
-        END { exit(found ? 0 : 1) }
-    ' "$CONFIG_FILE" 2>/dev/null; then
-        set_config_port "$WEBUI_PORT" && echo '已规范化配置中的重复端口键（[WebUI] 段内的 WebUI\Port=）'
-    fi
-}
-
 read_qbt_address() {
     local addr
-    addr=$(grep -E "^[ \t]*(WebUI\\\\)?Address=" "$CONFIG_FILE" 2>/dev/null | head -1 | cut -d'=' -f2- | tr -d ' \r\n')
+    addr=$(awk '
+        /^\[/ { in_webui = ($0 == "[WebUI]"); next }
+        in_webui && /^[ \t]*Address=/ { sub(/^[ \t]*Address=/, ""); v = $0; exit }
+        END { if (v != "") print v }
+    ' "$CONFIG_FILE" 2>/dev/null | tr -d ' \r\n')
     [ -n "$addr" ] && WEBUI_ADDRESS="$addr"
 }
 
@@ -288,7 +273,6 @@ start)
     # 读取配置文件中的 WebUI 端口：用户可能在 WebUI 中修改过端口，
     # 若仍用默认 8080 启动会覆盖用户设置，导致端口配置丢失
     read_qbt_port
-    normalize_config_port
     read_qbt_address
     mkdir -p "$(dirname "$PID_FILE")" "${DATA_DIR}/qBittorrent/config" "$(dirname "$LOG_FILE")"
 
@@ -331,13 +315,14 @@ Session\DefaultSavePath=/vol1/@appshare/qbittorrent/downloads/
 Session\TempPath=/vol1/@appshare/qbittorrent/temp/
 [Preferences]
 General\Locale=zh_CN
-WebUI\Address=127.0.0.1
-WebUI\Port=${WEBUI_PORT}
-WebUI\LocalHostAuth=false
-WebUI\Username=admin
-WebUI\Password_PBKDF2=${BOOT_PASS_HASH}
-WebUI\AlternativeUIEnabled=true
-WebUI\RootFolder=${TRIM_APPDEST}/ui/vuetorrent
+[WebUI]
+Address=127.0.0.1
+Port=${WEBUI_PORT}
+LocalHostAuth=false
+Username=admin
+Password_PBKDF2=${BOOT_PASS_HASH}
+AlternativeUIEnabled=true
+RootFolder=${TRIM_APPDEST}/ui/vuetorrent
 [Application]
 FileLogger\Backup=false
 EOF

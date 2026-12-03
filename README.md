@@ -190,7 +190,7 @@ curl -s -c cookies.txt -d "username=<用户>&password=<密码>" \
 curl -s -b cookies.txt "http://<NAS_IP>:8080/api/v2/torrents/info"
 ```
 
-> ⚠️ **安全提醒**：监听所有接口意味着 WebUI 会暴露到局域网，务必使用强密码。若仅需本机/网关访问，可手动把 `qBittorrent.conf` 中 `WebUI\Address` 改回 `127.0.0.1` 后重启应用。
+> ⚠️ **安全提醒**：监听所有接口意味着 WebUI 会暴露到局域网，务必使用强密码。若仅需本机/网关访问，可手动把 `qBittorrent.conf` 中 `[WebUI]` 段的 `Address` 改回 `127.0.0.1` 后重启应用。
 
 ---
 

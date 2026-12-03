@@ -43,7 +43,7 @@ pub struct McpRuntimeConfig {
     pub port: u16,
     /// qBittorrent WebUI port on the loopback interface.
     pub webui_port: u16,
-    /// qBittorrent configuration containing `WebUI\WebAPIKey` / `WebUI\APIKey`.
+    /// qBittorrent configuration containing `[WebUI]` `WebAPIKey` / `APIKey`.
     pub config_path: PathBuf,
     /// Explicit administrator opt-in for destructive operations.
     pub allow_dangerous: bool,
@@ -202,40 +202,34 @@ fn config_fingerprint(path: &Path) -> Option<(SystemTime, u64)> {
     Some((metadata.modified().ok()?, metadata.len()))
 }
 
-/// Parse either the current `[WebUI] APIKey=...` spelling or the legacy
-/// `WebUI\WebAPIKey=...` / `WebUI\APIKey=...` spelling.
+/// Parse the current `[WebUI] APIKey=...` / `WebAPIKey=...` spelling.
+/// Legacy `WebUI\...` keys are migrated during installation/upgrade.
 fn parse_config_api_key(text: &str) -> String {
     let mut in_webui = false;
-    let mut legacy = String::new();
-    let mut section_key = String::new();
+    let mut api_key = String::new();
+    let mut web_api_key = String::new();
     for raw_line in text.lines() {
         let line = raw_line.trim();
         if line.starts_with('[') && line.ends_with(']') {
             in_webui = line[1..line.len() - 1].trim().eq_ignore_ascii_case("WebUI");
             continue;
         }
-        if in_webui {
-            let (name, value) = match line.split_once('=') {
-                Some(parts) => parts,
-                None => continue,
-            };
-            if name.trim().eq_ignore_ascii_case("WebAPIKey")
-                || name.trim().eq_ignore_ascii_case("APIKey")
-            {
-                section_key = value.trim().to_owned();
-            }
+        if !in_webui {
+            continue;
         }
-        if let Some((name, value)) = line.split_once('=')
-            && (name.trim().eq_ignore_ascii_case("WebUI\\WebAPIKey")
-                || name.trim().eq_ignore_ascii_case("WebUI\\APIKey"))
-        {
-            legacy = value.trim().to_owned();
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        if name.trim().eq_ignore_ascii_case("APIKey") && api_key.is_empty() {
+            api_key = value.trim().to_owned();
+        } else if name.trim().eq_ignore_ascii_case("WebAPIKey") && web_api_key.is_empty() {
+            web_api_key = value.trim().to_owned();
         }
     }
-    if !section_key.is_empty() {
-        section_key
+    if !api_key.is_empty() {
+        api_key
     } else {
-        legacy
+        web_api_key
     }
 }
 
@@ -1451,7 +1445,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_current_legacy_and_empty_keys() {
+    fn parses_current_and_empty_keys() {
         assert_eq!(
             parse_config_api_key("[WebUI]\nAPIKey=current-key\n"),
             "current-key"
@@ -1460,13 +1454,10 @@ mod tests {
             parse_config_api_key("[WebUI]\nWebAPIKey = current \n[Other]\nAPIKey=wrong\n"),
             "current"
         );
-        assert_eq!(
-            parse_config_api_key("WebUI\\APIKey=legacy-key\n"),
-            "legacy-key"
-        );
+        assert_eq!(parse_config_api_key("WebUI\\APIKey=legacy-key\n"), "");
         assert_eq!(
             parse_config_api_key("WebUI\\WebAPIKey=legacy-web-key\n"),
-            "legacy-web-key"
+            ""
         );
         assert_eq!(
             parse_config_api_key("[Preferences]\nAPIKey=not-webui\n"),
@@ -1696,7 +1687,7 @@ mod tests {
         assert_eq!(state.api_key(), "first");
         assert_eq!(state.api_key(), "first");
         std::thread::sleep(Duration::from_millis(20));
-        std::fs::write(&path, "WebUI\\WebAPIKey=second\n").unwrap();
+        std::fs::write(&path, "[WebUI]\nWebAPIKey=second\n").unwrap();
         assert_eq!(state.api_key(), "second");
         std::fs::remove_file(&path).unwrap();
         assert_eq!(state.api_key(), "");

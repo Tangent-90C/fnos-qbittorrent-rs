@@ -13,21 +13,14 @@ CURRENT_USERNAME="admin"
 HAS_CREDENTIALS="false"
 
 if [ -f "$CONFIG_FILE" ]; then
-    # qBittorrent 5.x 使用 [WebUI] 裸键，旧版本使用 [Preferences] WebUI\...。
-    # 同时读取两种写法，并让 [WebUI] 的规范键优先。
+    # 安装/升级已把旧配置迁移为 [WebUI] 裸键，这里只读取规范格式。
     read_webui_key() {
         awk -v key="$1" '
-            /^\[/ { in_webui = ($0 == "[WebUI]"); in_preferences = ($0 == "[Preferences]"); next }
+            /^\[/ { in_webui = ($0 == "[WebUI]"); next }
             in_webui {
                 prefix = key "="
-                if (index($0, prefix) == 1) canonical = substr($0, length(prefix) + 1)
-                next
+                if (index($0, prefix) == 1) { print substr($0, length(prefix) + 1); exit }
             }
-            in_preferences {
-                prefix = "WebUI\\" key "="
-                if (index($0, prefix) == 1) legacy = substr($0, length(prefix) + 1)
-            }
-            END { print (canonical != "" ? canonical : legacy) }
         ' "$CONFIG_FILE" 2>/dev/null | tr -d ' \r\n'
     }
 

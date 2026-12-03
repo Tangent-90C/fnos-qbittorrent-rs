@@ -92,6 +92,22 @@ def run_merge(awk_body, config_text, alt_ui="true", cur_port=8080,
         subprocess.run(["rm", "-rf", tmp])
 
 
+def migrate_config_text(config_text):
+    tmp = tempfile.mkdtemp(prefix="qbt-migrate-")
+    try:
+        conf = os.path.join(tmp, "qBittorrent.conf")
+        with open(conf, "w", encoding="utf-8") as f:
+            f.write(config_text)
+        subprocess.run(
+            ["bash", "-c", 'source "$1"; qbt_migrate_webui_config "$2"', "_",
+             os.path.join(REPO, "cmd", "webui_config.sh"), conf],
+            check=True, capture_output=True, text=True)
+        with open(conf, encoding="utf-8") as f:
+            return f.read()
+    finally:
+        subprocess.run(["rm", "-rf", tmp])
+
+
 def section_body(text, section):
     m = re.search(r'^\[%s\][ \t]*\n(.*?)(?=^\[|\Z)' % re.escape(section), text,
                   re.MULTILINE | re.DOTALL)
@@ -110,10 +126,11 @@ def test_install_merge():
     check("A1 未产生 WebUI\\ 死键", "WebUI\\" not in out, out)
     check("A1 保存路径已更新", "Session\\DefaultSavePath=/downloads" in out, out)
 
-    # 2) 历史配置（[Preferences] 里的 WebUI\xxx）应原样保留并可被改写
-    out2, _ = run_merge(awk, LEGACY, alt_ui="false", cur_port=9090)
-    check("A2 历史写法端口保留", "WebUI\\Port=9090" in out2, out2)
-    check("A2 历史写法 UI 开关生效", "WebUI\\AlternativeUIEnabled=false" in out2, out2)
+    # 2) 历史配置先迁移，再按规范格式更新
+    migrated_legacy = migrate_config_text(LEGACY)
+    out2, _ = run_merge(awk, migrated_legacy, alt_ui="false", cur_port=9090)
+    check("A2 迁移后历史键全部移除", "WebUI\\" not in out2, out2)
+    check("A2 迁移后规范 UI 键切换为 native", "AlternativeUIEnabled=false" in section_body(out2, "WebUI"), out2)
 
     # 3) 配置里完全没有 WebUI 相关键：补键必须落在 [WebUI] 段内而不是文件末尾
     bare = "[BitTorrent]\nSession\\DefaultSavePath=/old/\n\n[RSS]\nAutoDownloader\\DownloadRepacks=true\n"
@@ -172,9 +189,10 @@ def test_config_callback():
     check("B1 规范段内不产生 WebUI\\ 死键", "WebUI\\" not in webui, webui)
     check("B1 切换 native 保留 RootFolder", "RootFolder=/ui/vuetorrent" in webui, webui)
 
-    out2, _ = run_config_merge(awk, LEGACY, alt_ui="false")
-    check("B2 历史 UI 键切换为 native", "WebUI\\AlternativeUIEnabled=false" in out2, out2)
-    check("B2 历史配置同时补出规范 [WebUI] 段", "AlternativeUIEnabled=false" in section_body(out2, "WebUI"), out2)
+    migrated_legacy = migrate_config_text(LEGACY)
+    out2, _ = run_config_merge(awk, migrated_legacy, alt_ui="false")
+    check("B2 迁移后旧键全部移除", "WebUI\\" not in out2, out2)
+    check("B2 迁移后规范 UI 键切换为 native", "AlternativeUIEnabled=false" in section_body(out2, "WebUI"), out2)
 
     out3, _ = run_config_merge(awk, CANONICAL, alt_ui="true", root="/new/vuetorrent")
     check("B3 切回 VueTorrent 更新规范 RootFolder", "RootFolder=/new/vuetorrent" in section_body(out3, "WebUI"), out3)
@@ -221,14 +239,17 @@ def test_config_init():
 
     legacy = LEGACY.replace("WebUI\\AlternativeUIEnabled=true", "WebUI\\AlternativeUIEnabled=false")
     legacy += "WebUI\\Username=admin\nWebUI\\Password_PBKDF2=@ByteArray(test)\n"
-    out2, _ = run_config_init(legacy)
-    check("C2 历史键读出 native", "wizard_ui_type=native" in out2, out2)
-    check("C2 历史键读出已有凭据", "wizard_has_credentials=true" in out2, out2)
+    migrated_legacy = migrate_config_text(legacy)
+    out2, _ = run_config_init(migrated_legacy)
+    check("C2 迁移后读出 native", "wizard_ui_type=native" in out2, out2)
+    check("C2 迁移后读出已有凭据", "wizard_has_credentials=true" in out2, out2)
 
     mixed = LEGACY.replace("WebUI\\AlternativeUIEnabled=true", "WebUI\\AlternativeUIEnabled=true")
     mixed += "\n[WebUI]\nAlternativeUIEnabled=false\nUsername=admin\nPassword_PBKDF2=@ByteArray(test)\n"
-    out3, _ = run_config_init(mixed)
-    check("C3 规范键优先于历史键", "wizard_ui_type=native" in out3, out3)
+    migrated_mixed = migrate_config_text(mixed)
+    out3, _ = run_config_init(migrated_mixed)
+    check("C3 迁移时规范键优先于历史键", "wizard_ui_type=native" in out3, out3)
+    check("C3 迁移后不残留历史键", "WebUI\\" not in migrated_mixed, migrated_mixed)
 
 
 

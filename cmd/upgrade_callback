@@ -22,6 +22,9 @@ MAIN_SCRIPT="${CMD_DIR}/main"
 # shellcheck source=profile_acl.sh
 . "${CMD_DIR}/profile_acl.sh" 2>/dev/null || true
 
+# shellcheck source=webui_config.sh
+. "${CMD_DIR}/webui_config.sh"
+
 QBT_LOCK_OWNER_TAG="upgrade_callback"
 
 # 备份在shares目录（多卷系统优先使用系统共享路径）
@@ -119,18 +122,34 @@ if declare -F qbt_clean_profile_lock > /dev/null 2>&1; then
     qbt_clean_profile_lock "$DATA_DIR"
 fi
 
+# 备份恢复完成后统一迁移旧版 WebUI 配置，后续只处理 [WebUI] 裸键。
+qbt_migrate_webui_config "$CONFIG_FILE"
+
 # 确保配置存在（恢复后检查，无数据时创建默认配置）
 echo ""
 echo "检查配置文件..."
 
 if [ -f "$CONFIG_FILE" ]; then
     echo "使用现有配置: $CONFIG_FILE"
-    # 现有配置只同步 VueTorrent 根目录，保留用户的监听地址与本地认证设置；
-    # 0.0.0.0/false 仅用于下方缺少配置时的默认配置。
+    # 现有配置只同步规范 RootFolder，保留用户的监听地址与本地认证设置。
     TMP_UP=$(mktemp)
     awk -v root="${TRIM_APPDEST}/ui/vuetorrent" '
-        /^WebUI\\RootFolder=/ { print "WebUI\\RootFolder=" root; next; }
+        /^\[/ {
+            if (in_webui && !root_written) { print "RootFolder=" root; root_written = 1 }
+            in_webui = ($0 == "[WebUI]")
+            if (in_webui) webui_seen = 1
+            print
+            next
+        }
+        in_webui && /^[ \t]*RootFolder=/ {
+            if (!root_written) { print "RootFolder=" root; root_written = 1 }
+            next
+        }
         { print }
+        END {
+            if (in_webui && !root_written) print "RootFolder=" root
+            if (!webui_seen) { print "[WebUI]"; print "RootFolder=" root }
+        }
     ' "$CONFIG_FILE" > "$TMP_UP"
     mv "$TMP_UP" "$CONFIG_FILE"
 else
@@ -161,13 +180,14 @@ Session\DefaultSavePath=/vol1/@appshare/qbittorrent/downloads/
 Session\TempPath=/vol1/@appshare/qbittorrent/temp/
 [Preferences]
 General\Locale=zh_CN
-WebUI\Address=0.0.0.0
-WebUI\Port=8080
-WebUI\LocalHostAuth=false
-WebUI\Username=admin
-WebUI\Password_PBKDF2=${UPGRADE_PASS_HASH}
-WebUI\AlternativeUIEnabled=true
-WebUI\RootFolder=${TRIM_APPDEST}/ui/vuetorrent
+[WebUI]
+Address=0.0.0.0
+Port=8080
+LocalHostAuth=false
+Username=admin
+Password_PBKDF2=${UPGRADE_PASS_HASH}
+AlternativeUIEnabled=true
+RootFolder=${TRIM_APPDEST}/ui/vuetorrent
 EOF
         unset UPGRADE_PASS_HASH
         echo "默认配置已创建"
@@ -192,13 +212,14 @@ Session\DefaultSavePath=/vol1/@appshare/qbittorrent/downloads/
 Session\TempPath=/vol1/@appshare/qbittorrent/temp/
 [Preferences]
 General\Locale=zh_CN
-WebUI\Address=0.0.0.0
-WebUI\Port=8080
-WebUI\LocalHostAuth=false
-WebUI\Username=admin
-WebUI\Password_PBKDF2=${UPGRADE_PASS_HASH}
-WebUI\AlternativeUIEnabled=true
-WebUI\RootFolder=${TRIM_APPDEST}/ui/vuetorrent
+[WebUI]
+Address=0.0.0.0
+Port=8080
+LocalHostAuth=false
+Username=admin
+Password_PBKDF2=${UPGRADE_PASS_HASH}
+AlternativeUIEnabled=true
+RootFolder=${TRIM_APPDEST}/ui/vuetorrent
 EOF
         unset UPGRADE_PASS_HASH
         echo "默认配置已创建"

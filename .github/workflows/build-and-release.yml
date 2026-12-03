@@ -74,6 +74,7 @@ jobs:
           TESTS="
             scripts/test_main_start_recovery.py
             scripts/test_config_key_forms.py
+            scripts/test_webui_config_migration.py
             scripts/test_profile_acl.py
             scripts/test_check_upstream.py
           "

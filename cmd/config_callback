@@ -83,91 +83,49 @@ if [ -f "$CONFIG_FILE" ]; then
     fi
 
     TMP_CONFIG=$(mktemp)
-    # qBittorrent 5.x 使用 [WebUI] 段内的裸键；旧版本使用 [Preferences]
-    # 内的 WebUI\...。两种写法都要更新，且保留用户已收紧的监听/认证设置。
+    # 运行时只更新 qBittorrent 5.x 的 [WebUI] 裸键；旧配置已在安装/升级时迁移。
     awk -v alt_ui="${ALT_UI_ENABLED}" -v addr="${WEBUI_ADDRESS}" -v lha="${LOCALHOST_AUTH}" -v wizard_user="${WIZARD_USERNAME}" -v wizard_pass="${WIZARD_PASS_HASH}" -v root="${TRIM_APPDEST}/ui/vuetorrent" '
         function flush_webui() {
-            if (!webui_alt) print "AlternativeUIEnabled=" alt_ui
-            if (!webui_addr) print "Address=" addr
-            if (!webui_lha) print "LocalHostAuth=" lha
-            if (wizard_user != "" && !webui_user) print "Username=" wizard_user
-            if (wizard_pass != "" && !webui_pass) print "Password_PBKDF2=" wizard_pass
-            if (alt_ui == "true" && !webui_root) print "RootFolder=" root
-        }
-        function flush_preferences() {
-            if (!pref_alt) print "WebUI\\AlternativeUIEnabled=" alt_ui
-            if (!pref_addr) print "WebUI\\Address=" addr
-            if (!pref_lha) print "WebUI\\LocalHostAuth=" lha
-            if (wizard_user != "" && !pref_user) print "WebUI\\Username=" wizard_user
-            if (wizard_pass != "" && !pref_pass) print "WebUI\\Password_PBKDF2=" wizard_pass
-            if (alt_ui == "true" && !pref_root) print "WebUI\\RootFolder=" root
+            if (!alt_written) print "AlternativeUIEnabled=" alt_ui
+            if (!addr_written) print "Address=" addr
+            if (!lha_written) print "LocalHostAuth=" lha
+            if (wizard_user != "" && !user_written) print "Username=" wizard_user
+            if (wizard_pass != "" && !pass_written) print "Password_PBKDF2=" wizard_pass
+            if (alt_ui == "true" && !root_written) print "RootFolder=" root
         }
         {
             if ($0 ~ /^\[/) {
                 if (in_webui) flush_webui()
-                if (in_preferences) flush_preferences()
                 in_webui = ($0 == "[WebUI]")
-                in_preferences = ($0 == "[Preferences]")
                 if (in_webui) webui_seen = 1
-                if (in_preferences) preferences_seen = 1
                 print $0
                 next
             }
 
             if (in_webui) {
-                # [WebUI] 内再写 WebUI\xxx 会变成 WebUI\WebUI\xxx 死键。
                 if ($0 ~ /^WebUI\\/) next
                 if ($0 ~ /^AlternativeUIEnabled=/) {
-                    if (!webui_alt) { print "AlternativeUIEnabled=" alt_ui; webui_alt = 1 }
+                    if (!alt_written) { print "AlternativeUIEnabled=" alt_ui; alt_written = 1 }
                     next
                 }
                 if ($0 ~ /^Address=/) {
-                    if (!webui_addr) { print $0; webui_addr = 1 }
+                    if (!addr_written) { print $0; addr_written = 1 }
                     next
                 }
                 if ($0 ~ /^LocalHostAuth=/) {
-                    if (!webui_lha) { print $0; webui_lha = 1 }
+                    if (!lha_written) { print $0; lha_written = 1 }
                     next
                 }
                 if (wizard_user != "" && $0 ~ /^Username=/) {
-                    if (!webui_user) { print "Username=" wizard_user; webui_user = 1 }
+                    if (!user_written) { print "Username=" wizard_user; user_written = 1 }
                     next
                 }
                 if (wizard_pass != "" && $0 ~ /^Password_PBKDF2=/) {
-                    if (!webui_pass) { print "Password_PBKDF2=" wizard_pass; webui_pass = 1 }
+                    if (!pass_written) { print "Password_PBKDF2=" wizard_pass; pass_written = 1 }
                     next
                 }
                 if (alt_ui == "true" && $0 ~ /^RootFolder=/) {
-                    if (!webui_root) { print "RootFolder=" root; webui_root = 1 }
-                    next
-                }
-                print $0
-                next
-            }
-
-            if (in_preferences) {
-                if ($0 ~ /^WebUI\\AlternativeUIEnabled=/) {
-                    if (!pref_alt) { print "WebUI\\AlternativeUIEnabled=" alt_ui; pref_alt = 1 }
-                    next
-                }
-                if ($0 ~ /^WebUI\\Address=/) {
-                    if (!pref_addr) { print $0; pref_addr = 1 }
-                    next
-                }
-                if ($0 ~ /^WebUI\\LocalHostAuth=/) {
-                    if (!pref_lha) { print $0; pref_lha = 1 }
-                    next
-                }
-                if (wizard_user != "" && $0 ~ /^WebUI\\Username=/) {
-                    if (!pref_user) { print "WebUI\\Username=" wizard_user; pref_user = 1 }
-                    next
-                }
-                if (wizard_pass != "" && $0 ~ /^WebUI\\Password_PBKDF2=/) {
-                    if (!pref_pass) { print "WebUI\\Password_PBKDF2=" wizard_pass; pref_pass = 1 }
-                    next
-                }
-                if (alt_ui == "true" && $0 ~ /^WebUI\\RootFolder=/) {
-                    if (!pref_root) { print "WebUI\\RootFolder=" root; pref_root = 1 }
+                    if (!root_written) { print "RootFolder=" root; root_written = 1 }
                     next
                 }
             }
@@ -176,15 +134,9 @@ if [ -f "$CONFIG_FILE" ]; then
         }
         END {
             if (in_webui) flush_webui()
-            if (in_preferences) flush_preferences()
             if (!webui_seen) {
                 print "[WebUI]"
-                print "AlternativeUIEnabled=" alt_ui
-                print "Address=" addr
-                print "LocalHostAuth=" lha
-                if (wizard_user != "") print "Username=" wizard_user
-                if (wizard_pass != "") print "Password_PBKDF2=" wizard_pass
-                if (alt_ui == "true") print "RootFolder=" root
+                flush_webui()
             }
         }
     ' "$CONFIG_FILE" > "$TMP_CONFIG"

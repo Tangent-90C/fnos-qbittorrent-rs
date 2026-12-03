@@ -238,8 +238,8 @@ def test_reads_section_port():
         sb.cleanup()
 
 
-def test_legacy_duplicate_key_removed():
-    """历史遗留的 WebUI\\Port= 重复键应被丢弃，且端口改写落到 [WebUI] 段内。"""
+def test_legacy_dead_key_ignored():
+    """[WebUI] 段内的历史死键不应影响规范 Port；清理由安装/升级迁移负责。"""
     holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
@@ -250,9 +250,9 @@ def test_legacy_duplicate_key_removed():
         try:
             sb.run("start")
             conf = sb.read(sb.config)
-            check("重复键已清除", "WebUI\\Port=" not in conf, conf[-300:])
-            check("端口改写进 [WebUI] 段", re.search(r"\[WebUI\](?:.|\n)*?^Port=18101$", conf, re.M) is not None,
+            check("历史死键不覆盖规范端口", re.search(r"\[WebUI\](?:.|\n)*?^Port=18101$", conf, re.M) is not None,
                   conf[-300:])
+            check("启动使用顺延后的规范端口", "--webui-port=18101" in sb.argv_text(), sb.argv_text())
         finally:
             sb.cleanup()
     finally:
@@ -294,15 +294,14 @@ def test_broken_default_acl_repaired():
         sb.cleanup()
 
 
-def test_legacy_key_normalized_without_shift():
-    """端口没被占用时，[WebUI] 段内的历史重复键也应被规范化掉。"""
+def test_legacy_dead_key_ignored_without_shift():
+    """端口没被占用时，历史死键不应影响规范 Port。"""
     sb = Sandbox(port=18110, mode="alive",
                  config_extra="WebUI\\Port=18110\n")
     try:
         sb.run("start")
         conf = sb.read(sb.config)
-        check("无顺延时也清理重复键", "WebUI\\Port=" not in conf, conf[-300:])
-        check("端口保持用户值", "Port=18110" in conf, conf[-300:])
+        check("历史死键不覆盖规范端口", "Port=18110" in conf, conf[-300:])
         check("启动参数未变", "--webui-port=18110" in sb.argv_text(), sb.argv_text())
     finally:
         sb.cleanup()
@@ -319,8 +318,8 @@ def main():
                test_no_false_port_report,
                test_port_occupied_auto_shift,
                test_reads_section_port,
-               test_legacy_duplicate_key_removed,
-               test_legacy_key_normalized_without_shift,
+               test_legacy_dead_key_ignored,
+               test_legacy_dead_key_ignored_without_shift,
                test_config_address_not_shifted,
                test_broken_default_acl_repaired):
         print(fn.__name__ + "  " + (fn.__doc__ or "").strip())

@@ -2,10 +2,14 @@
 # cmd/install_callback - qBittorrent安装后置脚本
 
 APP_NAME="qbittorrent"
+CMD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="${TRIM_APPDEST}/bin"
 DATA_DIR="${TRIM_PKGVAR}"
 CONFIG_DIR="${DATA_DIR}/qBittorrent/config"
 CONFIG_FILE="${CONFIG_DIR}/qBittorrent.conf"
+
+# shellcheck source=webui_config.sh
+. "${CMD_DIR}/webui_config.sh"
 
 echo "Running ${APP_NAME} install_callback..."
 
@@ -107,18 +111,19 @@ case "$UI_TYPE" in
         ;;
 esac
 
+# 安装/覆盖安装前统一迁移旧版 WebUI 配置，后续只处理 [WebUI] 裸键。
+qbt_migrate_webui_config "$CONFIG_FILE"
+
 # 检查配置文件是否已存在（用户卸载时可能保留了配置）
 if [ -f "$CONFIG_FILE" ]; then
     echo "Configuration file exists, updating settings while preserving other settings..."
 
     # 读取用户当前端口：只在配置里没有端口时才用默认 8080。
     # 历史上这里无条件写死 8080，导致用户自定义端口在覆盖安装时被静默重置。
-    # 注意：qBittorrent 自己把端口写在 [WebUI] 段内的 Port=，
-    # 只认 WebUI\Port= 会漏掉用户在 WebUI 里改过的端口。
+    # 旧配置已在安装/升级时迁移，这里只读取 [WebUI] 段内的规范 Port。
     CUR_PORT=$(awk '
         /^\[/ { in_webui = ($0 == "[WebUI]"); next }
         in_webui && /^[ \t]*Port=/ { sub(/^[ \t]*Port=/, ""); v = $0; exit }
-        /^[ \t]*WebUI\\Port=/ { sub(/^[ \t]*WebUI\\Port=/, ""); v = $0 }
         END { if (v != "") print v }
     ' "$CONFIG_FILE" 2>/dev/null | tr -d ' \r\n')
     case "$CUR_PORT" in
@@ -131,111 +136,82 @@ if [ -f "$CONFIG_FILE" ]; then
     awk -v alt_ui="${ALT_UI_ENABLED}" -v save_path="${SAVE_PATH}" -v new_pass="${PASSWORD_HASH}" \
         -v root="${TRIM_APPDEST}/ui/vuetorrent" -v cur_port="${CUR_PORT}" '
         function starts_with(s, p) { return index(s, p) == 1 }
+        function flush_webui() {
+            if (!port_done) print "Port=" cur_port
+            if (!addr_done) print "Address=0.0.0.0"
+            if (!lha_done) print "LocalHostAuth=false"
+            if (!alt_done) print "AlternativeUIEnabled=" alt_ui
+            if (alt_ui == "true" && !root_done) print "RootFolder=" root
+        }
         {
-            if ($0 == "[BitTorrent]") {
-                print $0
-                print "Session\\DefaultSavePath=" save_path
-                in_bt = 1
-                save_written = 1
-                next
-            }
-            # [BitTorrent] 段内旧的 DefaultSavePath 已被新值取代，跳过旧行避免重复
-            if (in_bt && starts_with($0, "Session\\DefaultSavePath=")) { next }
-            if ($0 == "[Preferences]") {
-                print $0
-                in_pref = 1
-                pref_seen = 1
+            if ($0 ~ /^\[/) {
+                if (in_webui) flush_webui()
+                if ($0 == "[BitTorrent]") {
+                    print $0
+                    print "Session\\DefaultSavePath=" save_path
+                    in_bt = 1
+                    save_written = 1
+                    in_webui = 0
+                    next
+                }
+                if ($0 == "[WebUI]") {
+                    print $0
+                    in_webui = 1
+                    webui_seen = 1
+                    in_bt = 0
+                    next
+                }
+                in_bt = 0
                 in_webui = 0
-                next
-            }
-            # [WebUI] 是 qBittorrent 原生写法的段：段内键是不带前缀的裸键
-            if ($0 == "[WebUI]") {
                 print $0
-                in_webui = 1
-                webui_seen = 1
-                in_pref = 0
                 next
             }
-            # 任何新 section 开始时，先补齐 [BitTorrent] 缺失的保存路径
-            if ($0 ~ /^\[/ && in_bt && !save_written) {
-                print "Session\\DefaultSavePath=" save_path
-                save_written = 1
-            }
-            if ($0 ~ /^\[/) { in_bt = 0; in_pref = 0; in_webui = 0 }
 
-            # ---- [WebUI] 段内的规范键 ----
+            if (in_bt && starts_with($0, "Session\\DefaultSavePath=")) next
+
             if (in_webui) {
-                if (starts_with($0, "WebUI\\")) {
-                    # 段内的 WebUI\xxx 会被解析成 WebUI\WebUI\xxx，是死键，丢弃
-                    next
-                }
+                if (starts_with($0, "WebUI\\")) next
                 if (starts_with($0, "Port=")) {
-                    print "Port=" cur_port
-                    port_done = 1
+                    if (!port_done) { print "Port=" cur_port; port_done = 1 }
                     next
                 }
-                if (starts_with($0, "Address=")) { print $0; addr_done = 1; next }
-                if (starts_with($0, "LocalHostAuth=")) { print $0; lha_done = 1; next }
+                if (starts_with($0, "Address=")) {
+                    if (!addr_done) { print $0; addr_done = 1 }
+                    next
+                }
+                if (starts_with($0, "LocalHostAuth=")) {
+                    if (!lha_done) { print $0; lha_done = 1 }
+                    next
+                }
                 if (starts_with($0, "AlternativeUIEnabled=")) {
-                    print "AlternativeUIEnabled=" alt_ui
-                    alt_done = 1
+                    if (!alt_done) { print "AlternativeUIEnabled=" alt_ui; alt_done = 1 }
                     next
                 }
                 if (starts_with($0, "RootFolder=")) {
-                    if (alt_ui == "true") print "RootFolder=" root
-                    else print $0
-                    root_done = 1
+                    if (!root_done) {
+                        if (alt_ui == "true") print "RootFolder=" root
+                        else print $0
+                        root_done = 1
+                    }
                     next
                 }
                 if (starts_with($0, "Password_PBKDF2=")) {
-                    if (new_pass != "") print "Password_PBKDF2=" new_pass
-                    else print $0
-                    pass_done = 1
+                    if (!pass_done) {
+                        if (new_pass != "") print "Password_PBKDF2=" new_pass
+                        else print $0
+                        pass_done = 1
+                    }
                     next
                 }
             }
 
-            # ---- [Preferences] 内的历史遗留键（旧版本写法）：逐项处理，保留用户值 ----
-            if (starts_with($0, "WebUI\\Port=")) {
-                # 保留用户端口；从未设置过则补默认值
-                print "WebUI\\Port=" cur_port
-                port_done = 1
-                next
-            }
-            if (starts_with($0, "WebUI\\Address=")) { print $0; addr_done = 1; next }
-            if (starts_with($0, "WebUI\\LocalHostAuth=")) { print $0; lha_done = 1; next }
-            if (starts_with($0, "WebUI\\AlternativeUIEnabled=")) {
-                print "WebUI\\AlternativeUIEnabled=" alt_ui
-                alt_done = 1
-                next
-            }
-            if (starts_with($0, "WebUI\\RootFolder=")) {
-                # 仅在启用 VueTorrent 时接管 RootFolder，否则保留用户值
-                if (alt_ui == "true") print "WebUI\\RootFolder=" root
-                else print $0
-                root_done = 1
-                next
-            }
-            if (starts_with($0, "WebUI\\Password_PBKDF2=")) {
-                if (new_pass != "") print "WebUI\\Password_PBKDF2=" new_pass
-                else print $0
-                pass_done = 1
-                next
-            }
-            # 其余所有键（含 Downloads\\SavePath、限速、高级设置）原样保留
             print $0
         }
         END {
-            # 缺键时必须补在正确的段里：qBittorrent 原生读写 [WebUI] 段的裸键，
-            # 把 WebUI\xxx 直接追加到文件末尾会落进最后一个 section，
-            # 变成 WebUI\WebUI\xxx 这样的死键（历史事故：端口/UI 开关静默失效）。
-            if (!port_done || !addr_done || !lha_done || !alt_done || (alt_ui == "true" && !root_done)) {
+            if (in_webui) flush_webui()
+            if (!webui_seen) {
                 print "[WebUI]"
-                if (!port_done) print "Port=" cur_port
-                if (!addr_done) print "Address=0.0.0.0"
-                if (!lha_done) print "LocalHostAuth=false"
-                if (!alt_done) print "AlternativeUIEnabled=" alt_ui
-                if (alt_ui == "true" && !root_done) print "RootFolder=" root
+                flush_webui()
             }
             if (!save_written) {
                 print "[BitTorrent]"
@@ -262,16 +238,13 @@ else
     if [ -z "$SHARE_DIR" ]; then
         SHARE_DIR="/vol1/@appshare/qbittorrent"
     fi
-    # 从残留配置里读单个 WebUI 键：同时认 [WebUI] 段内的裸键（qBittorrent 原生写法）
-    # 和历史的 WebUI\xxx 写法。只认后者会漏掉真实凭证，重装后用户密码被随机值顶掉。
+    # 残留配置先迁移为规范格式，再从 [WebUI] 段读取单个裸键。
     _read_webui_key() {
         awk -v k="$2" '
-            function strip(line, prefix) { return substr(line, length(prefix) + 1) }
-            {
-                if ($0 ~ /^\[/) { in_webui = ($0 == "[WebUI]"); next }
-                if (in_webui) { p = k "="; if (index($0, p) == 1) { v = strip($0, p); exit } }
-                p2 = "WebUI\\" k "=";
-                if (index($0, p2) == 1) { v = strip($0, p2) }
+            /^\[/ { in_webui = ($0 == "[WebUI]"); next }
+            in_webui {
+                p = k "="
+                if (index($0, p) == 1) { v = substr($0, length(p) + 1); exit }
             }
             END { if (v != "") print v }
         ' "$1" 2>/dev/null
@@ -279,6 +252,7 @@ else
     for old_conf in "${DATA_DIR}/qBittorrent/config/qBittorrent.conf" \
                      "${SHARE_DIR}/.data_backup/qBittorrent/config/qBittorrent.conf"; do
         if [ -f "$old_conf" ]; then
+            qbt_migrate_webui_config "$old_conf"
             OLD_USER=$(_read_webui_key "$old_conf" "Username")
             OLD_PASS=$(_read_webui_key "$old_conf" "Password_PBKDF2")
             if [ -n "$OLD_USER" ] && [ -n "$OLD_PASS" ]; then
@@ -315,15 +289,16 @@ else
 Session\DefaultSavePath=${SAVE_PATH}
 [Preferences]
 General\Locale=zh_CN
-WebUI\Address=0.0.0.0
-WebUI\Port=8080
-WebUI\LocalHostAuth=false
-WebUI\Username=${OLD_USER}
-WebUI\Password_PBKDF2=${OLD_PASS}
-WebUI\ClickjackingProtection=false
-WebUI\CSRFProtection=false
-WebUI\AlternativeUIEnabled=true
-WebUI\RootFolder=${TRIM_APPDEST}/ui/vuetorrent
+[WebUI]
+Address=0.0.0.0
+Port=8080
+LocalHostAuth=false
+Username=${OLD_USER}
+Password_PBKDF2=${OLD_PASS}
+ClickjackingProtection=false
+CSRFProtection=false
+AlternativeUIEnabled=true
+RootFolder=${TRIM_APPDEST}/ui/vuetorrent
 [Application]
 FileLogger\Backup=false
 CFGEOF
@@ -335,14 +310,15 @@ CFGEOF
 Session\DefaultSavePath=${SAVE_PATH}
 [Preferences]
 General\Locale=zh_CN
-WebUI\Address=0.0.0.0
-WebUI\Port=8080
-WebUI\LocalHostAuth=false
-WebUI\Username=${OLD_USER}
-WebUI\Password_PBKDF2=${OLD_PASS}
-WebUI\ClickjackingProtection=false
-WebUI\CSRFProtection=false
-WebUI\AlternativeUIEnabled=false
+[WebUI]
+Address=0.0.0.0
+Port=8080
+LocalHostAuth=false
+Username=${OLD_USER}
+Password_PBKDF2=${OLD_PASS}
+ClickjackingProtection=false
+CSRFProtection=false
+AlternativeUIEnabled=false
 [Application]
 FileLogger\Backup=false
 CFGEOF

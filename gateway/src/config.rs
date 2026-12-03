@@ -316,7 +316,7 @@ mod tests {
     }
 
     #[test]
-    fn ui_signature_tracks_canonical_and_legacy_settings() {
+    fn ui_signature_tracks_canonical_settings() {
         let path = temp_path("qBittorrent.conf");
         fs::write(
             &path,
@@ -326,7 +326,7 @@ mod tests {
         let first = ui_signature(Some(&path));
         fs::write(
             &path,
-            "[Preferences]\nWebUI\\AlternativeUIEnabled=false\nWebUI\\RootFolder=/ui/two\n",
+            "[WebUI]\nAlternativeUIEnabled=false\nRootFolder=/ui/two\n",
         )
         .unwrap();
         let second = ui_signature(Some(&path));
