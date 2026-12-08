@@ -113,7 +113,8 @@ python3 scripts/check_upstream.py --force --write
 
 - `qbittorrent-{version}-{arch}.fpk`：fnOS 安装包；
 - artifact 名称 `qBittorrent-{arch}-fpk`，保留 30 天；
-- 标签构建成功后由 `release` job 创建 GitHub Release 并附加两个架构的包。
+- 标签构建成功后，`release` job 创建 GitHub Release 并附加两个架构的包。已有 Release 在重跑时补传缺失的包。
+- fnpack 下载受单次超时和重试次数限制，产物按版本锁检查 SHA256。支持签名的 fnpack 读取成对配置的 `FNPACK_KEY`、`FNPACK_CRT` 仓库密钥。未配置时生成手动安装用包。
 
 ### 本地构建
 

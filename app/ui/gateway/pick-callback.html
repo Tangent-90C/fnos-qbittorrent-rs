@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>qBittorrent 文件选择</title>
+<p id="status">正在返回 qBittorrent…</p>
+<script>
+(function () {
+  var query = new URLSearchParams(location.search);
+  var paths = [];
+  try {
+    var selected = JSON.parse(query.get("path"));
+    if (Array.isArray(selected)) paths = selected.filter(function (path) { return typeof path === "string"; });
+  } catch (error) {}
+  if (window.opener && !window.opener.closed) {
+    window.opener.postMessage({
+      type: "qb:pick",
+      state: query.get("state"),
+      status: query.get("status"),
+      paths: paths
+    }, location.origin);
+    setTimeout(function () { window.close(); }, 100);
+    return;
+  }
+  document.getElementById("status").textContent = "可以关闭此窗口并返回 qBittorrent。";
+})();
+</script>
+</html>

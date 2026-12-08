@@ -4,7 +4,7 @@
 
 > 📌 本项目基于原作者 [@sushazhi](https://github.com/sushazhi) 的 [fnos-qbittorrent](https://github.com/sushazhi/fnos-qbittorrent) 改写，主要变更是将原 Python 网关重写为零 Python 运行时的 Rust 网关。感谢原项目的安装打包、统一网关接入与功能设计。
 
-![qBittorrent](https://img.shields.io/badge/qBittorrent-5.3.1.2-blue?style=flat-square&logo=qbittorrent)
+![qBittorrent](https://img.shields.io/badge/qBittorrent-5.3.1.3-blue?style=flat-square&logo=qbittorrent)
 ![VueTorrent](https://img.shields.io/badge/VueTorrent-2.38.0-purple?style=flat-square&logo=vue.js)
 ![Platform](https://img.shields.io/badge/Platform-fnOS_1.1.31+-green?style=flat-square&logo=nas)
 ![MCP](https://img.shields.io/badge/MCP-%E2%9C%93%20AI%E6%8E%A5%E5%85%A5-8A2BE2?style=flat-square)
@@ -24,7 +24,7 @@
 | 🔍 **搜索引擎** | 内置多引擎搜索，聚合结果 |
 | ⚡ **速度控制** | 灵活的速度限制和队列管理 |
 | 📁 **文件管理** | 顺序下载、选择性下载、文件优先级 |
-| 📂 **fnOS 目录选择** | VueTorrent 设置与种子操作弹窗中的目录字段可通过网关注入的文件夹图标调用 fnOS 文件选择器 |
+| 📂 **fnOS 目录选择** | VueTorrent 与原生 WebUI 的路径字段可调用 fnOS 文件选择器，独立标签页通过 fnOS 授权窗口选择 |
 | 🛡️ **IP过滤** | 支持IP过滤列表和加密协议 |
 | 🔔 **更新检测** | 自动检测GitHub最新版本，VueTorrent与原生WebUI均支持，按架构匹配 |
 | 🔄 **动态端口** | WebUI改端口后代理自动跟随，无需重启 |
@@ -42,7 +42,7 @@
 
 VueTorrent 为默认WebUI，如需切换至原生WebUI请在 qBittorrent 设置中关闭"使用备用WebUI"。
 
-> ⚠️ **弹窗提醒**：原生WebUI自动打开新标签页依赖 `window.open()`。请在浏览器中**允许 fnOS 站点弹出窗口**，否则 `window.open()` 会被拦截。拦截后会在窗口头部显示"新标签页打开"按钮，需手动点击打开。
+> 原生 WebUI 自动打开新标签页和独立标签页的文件授权都需要浏览器允许 fnOS 站点弹窗。自动打开失败时，可以点击 WebUI 内的「在新标签页打开原生界面」。
 
 ---
 
@@ -62,7 +62,7 @@ Rust 网关功能：
 - 动态读取配置文件端口，WebUI改端口后自动生效
 - Tokio 异步并发处理，限制同时连接数
 - 统一更新检测脚本注入（`update-check.js`），VueTorrent（构建注入）与原生WebUI（网关注入）共用
-- VueTorrent 目录字段适配（`path-picker.js`）：通过运行时 DOM 适配调用 fnOS `pickUserFile`，不修改 VueTorrent 上游源码；文件路径字段不显示目录选择按钮
+- 路径字段适配（`path-picker.js`）通过 fnOS `pickUserFile` 或独立标签页授权窗口选择目录和文件。原生 WebUI 的静态文件位置保留手动填写。
 
 ### 🪶 零 Python 运行时，更低内存开销
 
@@ -92,13 +92,13 @@ Rust 网关针对 fnOS 的 Debian / glibc 环境编译，运行时不依赖 Pyth
 
 1. 打开 **应用中心** → 左下角 **手动安装**
 2. 选择对应架构的fpk文件：
-   - x86设备：`qbittorrent-5.3.1.2-amd64.fpk`
-   - ARM设备：`qbittorrent-5.3.1.2-arm64.fpk`
+   - x86设备：`qbittorrent-5.3.1.3-amd64.fpk`
+   - ARM设备：`qbittorrent-5.3.1.3-arm64.fpk`
 
 或命令行：
 
 ```bash
-appcenter-cli install-local qbittorrent-5.3.1.2-arm64.fpk
+appcenter-cli install-local qbittorrent-5.3.1.3-arm64.fpk
 ```
 
 ---
@@ -135,7 +135,7 @@ python build.py --arch amd64 \
 | `--force, -f` | 强制重新下载所有依赖 | 关闭 |
 
 **构建特性**：
-- **版本锁定**：从 `upstream-versions.json` 读取 qBittorrent 5.3.1 / libtorrent 2.1.3、VueTorrent 2.37.0、fnpack 1.2.3 及官方 SHA256，不查询 `latest`
+- **版本锁定**：`upstream-versions.json` 固定 qBittorrent、libtorrent、VueTorrent、fnpack 的版本与官方 SHA256。
 - **严格校验**：所有下载及缓存命中均校验 SHA256；qBittorrent 必须为匹配架构的静态 ELF，Rust 网关必须为匹配架构的 glibc ELF
 - **零 Python 运行时**：复制 `qbittorrent-gateway` 与 `app/ui/gateway/` 资源，并断言运行目录没有 `.py` 文件
 - **跨平台**：自动选择当前开发机的官方 fnpack 工具

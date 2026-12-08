@@ -94,6 +94,8 @@ class DecisionTests(unittest.TestCase):
         result = check_upstream.decide("5.3.1.1", "2.1.2", self.upstream,
                                        "2.36.1", "2.36.1")
         self.assertEqual(result["new_version"], "5.3.1.2")
+        result = check_upstream.decide("5.3.1-4", "2.1.2", self.upstream)
+        self.assertEqual(result["new_version"], "5.3.1-5")
 
     def test_vue_only_upgrade_increments_revision(self):
         result = check_upstream.decide("5.3.1.1", "2.1.3", self.upstream,

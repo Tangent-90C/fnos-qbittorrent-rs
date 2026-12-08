@@ -134,6 +134,8 @@ function qbtApiFetch(url, options) {
   }
 
   function compareVersions(current, latest) {
+    current = (current || "").replace(/^(v?[0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)$/i, "$1.$2");
+    latest = (latest || "").replace(/^(v?[0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)$/i, "$1.$2");
     const cur = (current || '').replace(/^v/i, '').split('.').map(function(n) { return parseInt(n, 10) || 0; });
     const lat = (latest || '').replace(/^v/i, '').split('.').map(function(n) { return parseInt(n, 10) || 0; });
     const maxLen = Math.max(cur.length, lat.length);
@@ -593,14 +595,18 @@ function qbtApiFetch(url, options) {
     // 后端 API 失败时，直连 GitHub（作为 fallback，国内可能被墙）
     if (!result) {
       try {
-        const response = await fetch('https://api.github.com/repos/' + CONFIG.repoOwner + '/' + CONFIG.repoName + '/releases/latest', {
+        const response = await fetch('https://api.github.com/repos/' + CONFIG.repoOwner + '/' + CONFIG.repoName + '/releases', {
           headers: { 'Accept': 'application/vnd.github.v3+json' },
           cache: 'no-store'
         });
 
         if (!response.ok) throw new Error('HTTP ' + response.status);
 
-        const data = await response.json();
+        const releases = await response.json();
+        const data = releases
+          .filter(function(release) { return !release.prerelease && findMatchingAsset(release.assets, CONFIG.currentArch); })
+          .sort(function(a, b) { return compareVersions(a.tag_name, b.tag_name); })[0];
+        if (!data) throw new Error('未找到适合当前架构的发布');
         const latestVersion = (data.tag_name || '').replace(/^v/, '');
 
         log('GitHub 直连最新版本: ' + latestVersion);

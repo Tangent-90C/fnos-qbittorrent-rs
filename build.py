@@ -84,7 +84,7 @@ def log(msg, color="cyan"):
 #   Windows  : windows-amd64
 #   Linux    : linux-amd64 / linux-arm
 #   macOS    : darwin-amd64 / darwin-arm64
-# 注意：Linux arm64 的官方文件名是 "linux-arm"（非 linux-arm64），已实测验证
+# Linux ARM 的官方文件名使用 linux-arm。
 def get_platform():
     """返回 'windows' / 'linux' / 'darwin'（macOS）。"""
     s = platform.system().lower()
@@ -597,7 +597,7 @@ def main():
     log(f"Platform: {get_platform()}", "cyan")
 
     qbt_ver = lock["qbittorrent"]["version"]
-    manifest_qbt = ".".join(app_version.split(".")[:3])
+    manifest_qbt = ".".join(app_version.split("-", 1)[0].split(".")[:3])
     if manifest_qbt != qbt_ver:
         log("ERROR: 打包版本 %s 与版本锁 qBittorrent %s 不一致" % (app_version, qbt_ver), "red")
         sys.exit(1)
@@ -730,10 +730,9 @@ def main():
     fnpack_path = os.path.join(BUILD_DIR, fnpack_name)
     # 缓存判定和校验统一交给 download()：以前这里单独判「文件存在且大小非零」，
     # 缓存里一个被代理写入的 HTML 文件能一路走到 fnpack build 才炸。
-    # 注意 fnpack 不校验架构字节：Linux arm64 构建机用的官方包是 32 位 linux-arm，
-    # e_machine 与构建机不同，只校验 ELF 魔数（+ 可选 sha256）。
+    # SHA256 固定了按平台下载的 fnpack，包括 Windows PE 和 macOS Mach-O。
     if not download(fnpack_url, fnpack_path, "fnpack", "fnpack", fnpack_ver, force,
-                    use_proxy=False, kind="elf", expect_sha256=fnpack_sha256):
+                    use_proxy=False, kind="raw", expect_sha256=fnpack_sha256):
         log("  ERROR: fnpack 下载/校验失败，构建中止", "red")
         sys.exit(1)
 
@@ -747,25 +746,29 @@ def main():
         os.remove(fpk_out)
 
     log("  Running fnpack build...", "gray")
-    old_cwd = os.getcwd()
-    os.chdir(BUILD_DIR)
-    try:
-        if get_platform() == "windows":
-            proc = subprocess.run([fnpack_path, "build", "."], capture_output=True)
-        else:
-            proc = subprocess.run(["./" + fnpack_name, "build", "."], capture_output=True)
-    finally:
-        os.chdir(old_cwd)
+    help_result = subprocess.run([fnpack_path, "build", "--help"], capture_output=True, check=True)
+    sign_args = []
+    signed = False
+    if b"--nosign" in help_result.stdout:
+        cert_status = subprocess.run([fnpack_path, "cert", "status"], capture_output=True, text=True)
+        signed = os.name != "nt" and "Developer certificate is ready" in cert_status.stdout
+        if not signed:
+            sign_args = ["--nosign"]
+    proc = subprocess.run([fnpack_path, "build", *sign_args, "."], cwd=BUILD_DIR, capture_output=True)
 
-    if not os.path.exists(fpk_out):
+    if proc.returncode or not os.path.exists(fpk_out):
         log("  ERROR: fnpack build failed", "red")
         if proc.stderr:
             log("  " + proc.stderr.decode("utf-8", "replace")[:2000], "red")
         sys.exit(1)
 
-    # Windows 上 fnpack 打包产物所有文件均为 0666（无执行位），
-    # 修正 cmd/* 与 app.tgz 内 bin/* 的执行权限，否则升级时找不到可执行主脚本
-    fix_fpk_permissions(fpk_out)
+    if signed:
+        with tarfile.open(fpk_out, "r:*") as archive:
+            if "META-INF/signature.json" not in archive.getnames():
+                sys.exit("签名打包产物缺少 META-INF/signature.json")
+    # Windows 打包产物的可执行位要在归档里修复。
+    if os.name == "nt":
+        fix_fpk_permissions(fpk_out)
 
     final_name = f"qbittorrent-{app_version}-{arch}.fpk"
     shutil.move(fpk_out, os.path.join(PROJECT_DIR, final_name))

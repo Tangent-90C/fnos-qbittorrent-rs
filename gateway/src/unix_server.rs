@@ -13,8 +13,8 @@ use hyper_util::rt::TokioIo;
 use tokio::{net::UnixListener, sync::Semaphore, time::timeout};
 
 use crate::{
-    api,
-    http_proxy::{ProxyBody, empty_response, json_response, proxy_request},
+    api, browser_assets,
+    http_proxy::{ProxyBody, empty_response, full_response, json_response, proxy_request},
     state::AppState,
     websocket,
 };
@@ -97,6 +97,38 @@ async fn handle(
             ));
         }
     };
+
+    if path == browser_assets::PICK_CALLBACK_PATH {
+        let body = match *req.method() {
+            hyper::Method::GET => {
+                bytes::Bytes::from_static(browser_assets::PICK_CALLBACK.as_bytes())
+            }
+            hyper::Method::HEAD => bytes::Bytes::new(),
+            _ => {
+                return Ok(empty_response(
+                    405,
+                    vec![("Allow".into(), "GET, HEAD".into())],
+                ));
+            }
+        };
+        return Ok(full_response(
+            200,
+            vec![
+                ("Content-Type".into(), "text/html; charset=utf-8".into()),
+                (
+                    "Content-Length".into(),
+                    browser_assets::PICK_CALLBACK.len().to_string(),
+                ),
+                ("Cache-Control".into(), "no-store".into()),
+                ("Referrer-Policy".into(), "no-referrer".into()),
+                (
+                    "Content-Security-Policy".into(),
+                    "default-src 'none'; script-src 'unsafe-inline'; frame-ancestors 'none'".into(),
+                ),
+            ],
+            body,
+        ));
+    }
 
     let is_websocket = req
         .headers()

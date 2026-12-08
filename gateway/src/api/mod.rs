@@ -20,6 +20,7 @@ use crate::{
 
 const OWNED_APIS: &[&str] = &[
     "/api/download-path",
+    "/api/convert-path",
     "/api/set-save-path",
     "/api/mcp/config",
     "/api/mcp/key/rotate",
@@ -48,6 +49,7 @@ pub async fn handle_owned_api(
 
     match path {
         "/api/download-path" => download_path(state).await,
+        "/api/convert-path" => convert_path(req, state).await,
         "/api/set-save-path" => set_save_path(req, state).await,
         "/api/mcp/config" => mcp_config(req, state).await,
         "/api/mcp/key/rotate" => rotate_api_key(state).await,
@@ -117,26 +119,7 @@ async fn download_path(state: &AppState) -> Response<ProxyBody> {
     };
     let text = tokio::fs::read_to_string(path).await.unwrap_or_default();
     let save_path = parse_save_path(&text).unwrap_or_default();
-    let mut display_path = save_path.clone();
-    if !save_path.is_empty() {
-        if let Some(api) = &state.fnos_api {
-            let language = state.raw_language.read().await.clone();
-            if let Some(converted) = api.convert_path(&save_path, &language).await {
-                if let Some(paths) = converted
-                    .get("result")
-                    .and_then(serde_json::Value::as_array)
-                {
-                    if let Some(path) = paths.first() {
-                        if let Some(value) =
-                            path.get("semanticPath").and_then(serde_json::Value::as_str)
-                        {
-                            display_path = value.to_string();
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let display_path = semantic_path(state, &save_path).await;
     json_response(
         200,
         serde_json::json!({
@@ -145,6 +128,46 @@ async fn download_path(state: &AppState) -> Response<ProxyBody> {
             "displayPath": display_path,
             "hasACL": true,
         }),
+    )
+}
+
+async fn semantic_path(state: &AppState, path: &str) -> String {
+    if !path.is_empty()
+        && let Some(api) = &state.fnos_api
+    {
+        let language = state.raw_language.read().await.clone();
+        if let Some(response) = api.convert_path(path, &language).await
+            && let Some(display) = response
+                .pointer("/result/0/semanticPath")
+                .and_then(serde_json::Value::as_str)
+        {
+            return display.to_string();
+        }
+    }
+    path.to_string()
+}
+
+async fn convert_path(req: Request<Incoming>, state: &AppState) -> Response<ProxyBody> {
+    if req.method() != hyper::Method::POST {
+        return empty_response(405, vec![("Allow".into(), "POST".into())]);
+    }
+    let body = match read_json_body(req).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let path = body
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if !is_safe_path(path) {
+        return json_response(
+            400,
+            serde_json::json!({"success": false, "error": "文件路径无效"}),
+        );
+    }
+    json_response(
+        200,
+        serde_json::json!({"success": true, "displayPath": semantic_path(state, path).await}),
     )
 }
 

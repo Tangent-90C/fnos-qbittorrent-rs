@@ -19,6 +19,14 @@
     "Save path (when completed)",
     "New path",
     "Files to include in torrent",
+    "Category Save Path",
+    "Category Download Path",
+    "Created .torrent file location",
+    "Output .torrent file",
+    "类别保存路径",
+    "类别下载路径",
+    "已创建的种子文件目标位置",
+    "已建立的種子檔案目標位置",
     "Use Alternative WebUI",
     "默认保存路径(完成时)",
     "默认下载路径(未完成的种子)",
@@ -138,9 +146,105 @@
       ".qb-fnos-path-picker{flex:0 0 auto;align-self:center;justify-content:center;margin-left:8px;width:40px;height:40px;min-width:40px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--v-theme-on-surface,#1f2937);cursor:pointer;}",
       ".qb-fnos-path-picker .v-icon{width:24px;height:24px;font-size:24px;}",
       ".qb-fnos-path-picker:hover{background:var(--v-theme-surface-variant,rgba(128,128,128,.12));}",
-      ".qb-fnos-path-picker:disabled{opacity:.5;cursor:not-allowed;}"
+      ".qb-fnos-path-picker:disabled{opacity:.5;cursor:not-allowed;}",
+      ".qb-fnos-path-native{font-size:inherit;margin-inline:4px;cursor:pointer;}",
+      ".select-watched-folder-editable:has(>.qb-fnos-path-watched:not([hidden]))>select,.select-watched-folder-editable:has(>.qb-fnos-path-watched:not([hidden]))>input{width:calc(100% - 22px)!important;}",
+      ".qb-fnos-path-watched{position:absolute;right:0;top:0;width:20px;height:20px;padding:0;margin:0;z-index:3;}",
+      ".qb-fnos-path-notice{position:fixed;top:16px;right:16px;z-index:2147483647;padding:10px;background:#1e293b;color:white;border-radius:6px;}"
     ].join("");
     (doc.head || doc.documentElement).appendChild(style);
+  }
+
+  function pickWithAuthorization(window, options) {
+    return new window.Promise(function (resolve, reject) {
+      if (!window.__qbPickCallback) {
+        reject(new Error("fnOS 文件选择器不可用"));
+        return;
+      }
+      var random = window.crypto.getRandomValues(new Uint32Array(4));
+      var state = Array.from(random, function (value) { return value.toString(16).padStart(8, "0"); }).join("");
+      var url = new window.URL("/app-auth/pick-user-file", window.location.origin);
+      url.searchParams.set("appName", "qbittorrent");
+      url.searchParams.set("state", state);
+      url.searchParams.set("redirectUri", window.__qbPickCallback);
+      url.searchParams.set("sidebarGroup", options.sidebarGroup.join(","));
+      if (options.directory) {
+        url.searchParams.set("directory", "true");
+      }
+      var popup = window.open(url.href, "_blank", "popup,width=780,height=660");
+      if (!popup) {
+        reject(new Error("浏览器拦截了选择窗口，请允许本站弹出窗口后重试"));
+        return;
+      }
+
+      function finish(path, error) {
+        window.clearTimeout(timeout);
+        window.clearInterval(poll);
+        window.removeEventListener("message", receive);
+        if (error) {
+          reject(error);
+        } else {
+          resolve(path);
+        }
+      }
+
+      function receive(event) {
+        var data = event.data;
+        if (event.origin !== window.location.origin || event.source !== popup ||
+            !data || data.type !== "qb:pick" || data.state !== state) {
+          return;
+        }
+        var path = data.status === "success" && Array.isArray(data.paths) ? data.paths[0] : null;
+        finish(path, data.status === "success" || data.status === "cancel" ? null : new Error("fnOS 文件授权失败"));
+      }
+
+      window.addEventListener("message", receive);
+      var timeout = window.setTimeout(function () {
+        popup.close();
+        finish(null, new Error("文件选择超时"));
+      }, 600000);
+      var poll = window.setInterval(function () {
+        if (popup.closed) {
+          window.setTimeout(function () { finish(null); }, 0);
+        }
+      }, 500);
+    });
+  }
+
+  function nativePathInput(input) {
+    return input.id !== "webui_files_location_textarea" &&
+      (input.classList.contains("pathDirectory") || input.classList.contains("pathFile") ||
+       /^(text_watch_|cb_watch_txt_)/.test(input.id));
+  }
+
+  function vuePathInputs(root) {
+    var inputs = new WeakMap();
+    var seen = new Set();
+
+    function visit(node, inMoveDialog) {
+      if (!node || typeof node !== "object" || seen.has(node)) return;
+      seen.add(node);
+      var name = node.type && (node.type.__name || node.type.name);
+      var props = node.props || {};
+      if (name === "ServerPathField" || (inMoveDialog && name === "HistoryField")) {
+        var input = node.el && node.el.querySelector && node.el.querySelector("input");
+        if (input) {
+          var output = Array.isArray(props.rules) && props.rules.some(function (rule) {
+            return String(rule).includes(".torrent");
+          });
+          inputs.set(input, { component: node.component, output: output });
+        }
+      }
+      var moving = inMoveDialog || name === "MoveTorrentDialog";
+      if (node.component) visit(node.component.subTree, moving);
+      if (node.suspense) visit(node.suspense.activeBranch, moving);
+      if (Array.isArray(node.children)) {
+        node.children.forEach(function (child) { visit(child, moving); });
+      }
+    }
+
+    visit(root, false);
+    return inputs;
   }
 
   function install(window) {
@@ -151,9 +255,12 @@
 
     var doc = window.document;
     var scheduled = false;
+    var hostUnavailable = false;
+    var buttons = new WeakMap();
+    var vueInputs = new WeakMap();
 
     function isVisible(input) {
-      if (!input || input.hidden || input.disabled || input.readOnly) {
+      if (input.hidden) {
         return false;
       }
       var view = input.ownerDocument && input.ownerDocument.defaultView;
@@ -173,20 +280,16 @@
       return input.closest ? input.closest(".v-field") : null;
     }
 
-    function existingButton(input) {
-      var field = fieldFor(input);
-      if (!field) {
-        return null;
-      }
-      var holder = field.querySelector(".v-field__field") || field;
-      return holder.querySelector("[data-qb-fnos-path-picker]");
-    }
-
     function notify(type, message) {
       if (typeof window.__qbToast === "function") {
         window.__qbToast(type, message);
       } else {
-        console.warn("[qB]", message);
+        var notice = doc.createElement("div");
+        notice.setAttribute("role", type === "error" ? "alert" : "status");
+        notice.className = "qb-fnos-path-notice";
+        notice.textContent = message;
+        doc.body.appendChild(notice);
+        window.setTimeout(function () { notice.remove(); }, 4500);
       }
     }
 
@@ -201,20 +304,17 @@
       input.dispatchEvent(new window.Event("change", { bubbles: true }));
     }
 
-    function decorate(input) {
-      var field = fieldFor(input);
-      if (!field) {
-        return;
-      }
-      var holder = field.querySelector(".v-field__field") || field;
-      var button = holder.querySelector("[data-qb-fnos-path-picker]");
-      if (!button) {
+    function decorate(input, field, mode, native) {
+      var holder = field ? field.querySelector(".v-field__append-inner") || field.querySelector(".v-field__field") || field : input.parentElement;
+      var button = buttons.get(input);
+      if (!button || !button.isConnected) {
         button = doc.createElement("button");
         button.type = "button";
         button.className = "qb-fnos-path-picker v-btn v-btn--icon v-btn--density-compact v-btn--variant-text";
         button.setAttribute("data-qb-fnos-path-picker", "");
-        button.setAttribute("aria-label", "选择目录");
-        button.title = "选择目录";
+        var label = mode === "file" ? "选择文件" : "选择目录";
+        button.setAttribute("aria-label", label);
+        button.title = label;
         button.innerHTML = '<i class="mdi mdi-folder-open" aria-hidden="true"></i>';
         button.addEventListener("mousedown", function (event) {
           event.preventDefault();
@@ -222,47 +322,70 @@
         button.addEventListener("click", function (event) {
           event.preventDefault();
           event.stopPropagation();
-          pickFor(input, button);
+          pickFor(input, button, mode, native);
         });
-        holder.appendChild(button);
+        if (field) {
+          holder.appendChild(button);
+        } else {
+          button.className = "qb-fnos-path-native";
+          button.textContent = mode === "file" ? "选择文件" : "选择目录";
+          if (holder.classList.contains("select-watched-folder-editable")) {
+            button.classList.add("qb-fnos-path-watched");
+            button.textContent = "…";
+          }
+          input.after(button);
+        }
+        buttons.set(input, button);
       }
-      if (!field.classList.contains("qb-fnos-path-field")) {
+      if (field && !field.classList.contains("qb-fnos-path-field")) {
         field.classList.add("qb-fnos-path-field");
       }
       if (button.hidden) {
         button.hidden = false;
       }
-      var shouldDisable = input.disabled || input.readOnly;
+      var shouldDisable = (!native && input.disabled) || input.readOnly || button.getAttribute("aria-busy") === "true";
       if (button.disabled !== shouldDisable) {
         button.disabled = shouldDisable;
       }
     }
 
-    function pickFor(input, button) {
+    function pickPath(options) {
       var sdk = window.__qbFnOS;
-      if (!sdk || typeof sdk.pickUserFile !== "function") {
-        notify("error", "fnOS 文件选择器不可用");
-        return;
-      }
+      var useHost = !hostUnavailable && sdk && typeof sdk.pickUserFile === "function" &&
+        (typeof sdk.has !== "function" || sdk.has("pickUserFile"));
+      var request = useHost ? sdk.pickUserFile(options) : pickWithAuthorization(window, options);
+      return window.Promise.resolve(request).then(normalizeSelection, function (error) {
+        if (/cancel/i.test(error && error.message)) return null;
+        if (useHost && window.__qbPickCallback) {
+          hostUnavailable = true;
+          throw new Error("fnOS 桌面选择器调用失败，请再点一次打开授权窗口");
+        }
+        throw error;
+      });
+    }
+
+    window.__qbPickPath = pickPath;
+
+    function pickFor(input, button, mode, native) {
       if (button.disabled) {
         return;
       }
       button.disabled = true;
       button.setAttribute("aria-busy", "true");
+      var options = {
+        multiple: false,
+        directory: mode !== "file",
+        title: mode === "file" ? "选择文件" : "选择目录",
+        okText: "确认选择",
+        sidebarGroup: ["myFiles", "otherShare", "external", "remote", "favorites", "team"]
+      };
       var promise;
       try {
-        promise = sdk.pickUserFile({
-          multiple: false,
-          directory: true,
-          title: "选择目录",
-          okText: "确认选择",
-          sidebarGroup: ["myFiles", "otherShare", "external", "remote", "favorites", "team"]
-        });
+        promise = pickPath(options);
       } catch (error) {
         promise = window.Promise.reject(error);
       }
-      window.Promise.resolve(promise).then(function (result) {
-        var path = normalizeSelection(result);
+      promise.then(function (path) {
         if (!path) {
           return;
         }
@@ -274,16 +397,35 @@
           notify("warning", "目录已选择，但原输入框已关闭");
           return;
         }
-        setInputValue(input, path);
-      }, function (error) {
-        var message = (error && error.message) || "无法打开文件选择器";
-        if (message.indexOf("cancel") > -1 || message.indexOf("canceled") > -1) {
-          return;
+        if (mode === "file-create") {
+          var filename = input.value.match(/[^/]+\.torrent$/i);
+          path = path.replace(/\/$/, "") + "/" + (filename ? filename[0] : "");
+          if (!filename) {
+            notify("info", "请输入 .torrent 文件名");
+          }
         }
-        notify("error", "选择目录失败: " + message);
-      }).then(function () {
+        var vue = vueInputs.get(input);
+        if (vue && vue.component && typeof vue.component.emit === "function") {
+          vue.component.emit("update:modelValue", path);
+        } else {
+          setInputValue(input, path);
+        }
+        if (window.fetch && window.__qbPickCallback && window.__qbtToken) {
+          window.fetch(window.__qbPickCallback.replace("__qb-pick-callback.html", "api/convert-path"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Qbt-Token": window.__qbtToken },
+            body: JSON.stringify({ path: path })
+          }).then(function (response) { return response.json(); }).then(function (data) {
+            if (data.displayPath && data.displayPath !== path) {
+              notify("success", data.displayPath);
+            }
+          }).catch(function () {});
+        }
+      }).catch(function (error) {
+        notify("error", (error && error.message) || "无法打开文件选择器");
+      }).finally(function () {
         button.removeAttribute("aria-busy");
-        button.disabled = input.disabled || input.readOnly || !input.isConnected;
+        button.disabled = (!native && input.disabled) || input.readOnly || !input.isConnected;
         button.hidden = !input.isConnected;
       });
     }
@@ -292,25 +434,29 @@
       if (!scope || !scope.querySelectorAll) {
         return;
       }
-      var inputs = scope.querySelectorAll("input[type='text']");
+      var app = doc.getElementById("app");
+      vueInputs = vuePathInputs(app && app._vnode);
+      var inputs = scope.querySelectorAll("input[type='text'], input:not([type])");
       for (var i = 0; i < inputs.length; i++) {
         var input = inputs[i];
-        if (!fieldFor(input)) {
-          continue;
-        }
-        var button = existingButton(input);
-        if (!isVisible(input) || !isTargetLabel(inputLabel(input), input)) {
+        var field = fieldFor(input);
+        var label = inputLabel(input);
+        var native = nativePathInput(input);
+        var vue = vueInputs.get(input);
+        var pathLabel = field && !input.closest(".v-select") && isTargetLabel(label, input);
+        var button = buttons.get(input);
+        if (!isVisible(input) || input.readOnly || (!native && (input.disabled || !(vue || pathLabel)))) {
           if (button) {
-            if (!button.hidden) {
-              button.hidden = true;
-            }
-            if (!button.disabled) {
-              button.disabled = true;
-            }
+            if (!button.hidden) button.hidden = true;
+            if (!button.disabled) button.disabled = true;
           }
           continue;
         }
-        decorate(input);
+        var mode = native && input.classList.contains("pathFile") ? "file" : "directory";
+        if ((vue && vue.output) || /^(Created \.torrent|Output .*\.torrent|已创建的种子文件目标位置|已建立的種子檔案目標位置)/i.test(label)) {
+          mode = "file-create";
+        }
+        decorate(input, field, mode, native);
       }
     }
 
@@ -347,6 +493,7 @@
     normalizeLabel: normalizeLabel,
     isTargetLabel: isTargetLabel,
     normalizeSelection: normalizeSelection,
-    isValidPath: isValidPath
+    isValidPath: isValidPath,
+    pickWithAuthorization: pickWithAuthorization
   };
 });

@@ -282,7 +282,7 @@ impl UpdateManager {
     }
 
     async fn fetch_latest_release(&self) -> Result<ReleaseInfo> {
-        let url = format!("{UPDATE_API}/repos/{UPDATE_REPO}/releases/latest");
+        let url = format!("{UPDATE_API}/repos/{UPDATE_REPO}/releases");
         let response = timeout(
             CHECK_TIMEOUT,
             self.client
@@ -296,36 +296,36 @@ impl UpdateManager {
         .context("检测更新请求失败")?;
         let response = ensure_success(response).await?;
         let body = response.text().await.context("读取 GitHub 更新信息失败")?;
-        let json: Value = serde_json::from_str(&body).context("GitHub 更新信息不是有效 JSON")?;
-        let version = json
-            .get("tag_name")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| anyhow!("GitHub release 缺少 tag_name"))?
-            .trim_start_matches('v')
-            .to_string();
-        validate_version(&version)?;
-
+        let releases: Vec<Value> =
+            serde_json::from_str(&body).context("GitHub 更新信息不是有效 JSON")?;
         let arch = normalize_arch(&self.current_arch)
             .ok_or_else(|| anyhow!("不支持的架构: {}", self.current_arch))?;
         let suffix = format!("-{arch}.fpk");
-        let assets = json
-            .get("assets")
-            .and_then(Value::as_array)
-            .ok_or_else(|| anyhow!("GitHub release 缺少 assets"))?;
-        let asset = assets
+        let (version, json, assets, asset) = releases
             .iter()
-            .find(|asset| {
-                asset
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .is_some_and(|name| {
-                        name.to_ascii_lowercase().contains(APP_NAME)
-                            && name.to_ascii_lowercase().ends_with(&suffix)
-                    })
+            .filter(|release| release.get("prerelease").and_then(Value::as_bool) == Some(false))
+            .filter_map(|release| {
+                let version = release
+                    .get("tag_name")?
+                    .as_str()?
+                    .trim()
+                    .trim_start_matches('v');
+                validate_version(version).ok()?;
+                let assets = release.get("assets")?.as_array()?;
+                let asset = assets.iter().find(|asset| {
+                    asset
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| {
+                            let lower = name.to_ascii_lowercase();
+                            lower.contains(APP_NAME) && lower.ends_with(&suffix)
+                        })
+                })?;
+                Some((version, release, assets, asset))
             })
+            .max_by(|(a, ..), (b, ..)| compare_versions(a, b))
             .ok_or_else(|| anyhow!("未找到适用于 {arch} 的 qBittorrent FPK 更新包"))?;
+        let version = version.to_string();
         let asset_name = asset
             .get("name")
             .and_then(Value::as_str)
@@ -546,7 +546,7 @@ pub fn has_update(current: &str, latest: &str) -> bool {
     compare_versions(latest, current) == Ordering::Greater
 }
 
-/// Compare dotted release versions, including SemVer prerelease precedence.
+/// Compare dotted release versions, numeric package revisions and SemVer prereleases.
 /// Missing numeric components compare as zero; unknown formats fall back to
 /// lexical ordering rather than panicking on untrusted release metadata.
 pub fn compare_versions(left: &str, right: &str) -> Ordering {
@@ -562,13 +562,11 @@ pub fn compare_versions(left: &str, right: &str) -> Ordering {
     if !valid(left) || !valid(right) {
         return left.cmp(right);
     }
-    let (left_core, left_pre) = split_version(left);
-    let (right_core, right_pre) = split_version(right);
-    let left_parts = left_core.split('.').collect::<Vec<_>>();
-    let right_parts = right_core.split('.').collect::<Vec<_>>();
-    for index in 0..left_parts.len().max(right_parts.len()) {
-        let a = left_parts.get(index).copied().unwrap_or("0");
-        let b = right_parts.get(index).copied().unwrap_or("0");
+    let (mut left_parts, left_pre) = release_parts(left);
+    let (mut right_parts, right_pre) = release_parts(right);
+    left_parts.resize(left_parts.len().max(right_parts.len()), "0");
+    right_parts.resize(left_parts.len(), "0");
+    for (a, b) in left_parts.into_iter().zip(right_parts) {
         let a = a.trim_start_matches('0');
         let b = b.trim_start_matches('0');
         let ordering = a.len().cmp(&b.len()).then_with(|| a.cmp(b));
@@ -611,12 +609,21 @@ pub fn compare_versions(left: &str, right: &str) -> Ordering {
     }
 }
 
-fn split_version(value: &str) -> (&str, Option<&str>) {
+fn release_parts(value: &str) -> (Vec<&str>, Option<&str>) {
     let without_build = value.split('+').next().unwrap_or(value);
-    let mut parts = without_build.splitn(2, '-');
-    let core = parts.next().unwrap_or_default();
-    let pre = parts.next();
-    (core, pre)
+    let (core, suffix) = without_build
+        .split_once('-')
+        .map_or((without_build, None), |(core, suffix)| (core, Some(suffix)));
+    let mut parts = core.split('.').collect::<Vec<_>>();
+    if parts.len() == 3
+        && let Some(revision) = suffix
+        && !revision.is_empty()
+        && revision.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        parts.push(revision);
+        return (parts, None);
+    }
+    (parts, suffix)
 }
 
 fn safe_asset_filename(name: &str) -> Result<String> {
@@ -637,8 +644,9 @@ fn validate_filename_metadata(filename: &str, version: &str, arch: &str) -> Resu
     if !lower.ends_with(&expected_suffix) {
         bail!("更新包架构不匹配: {filename}（需要 {arch}）");
     }
-    let pattern = Regex::new(r"(?i)^qbittorrent[-_](\d+(?:\.\d+)*)[-_]").unwrap();
-    if let Some(captures) = pattern.captures(filename) {
+    let pattern =
+        Regex::new(r"(?i)^qbittorrent[-_](\d+(?:\.\d+)*(?:-[0-9]+)?)(?:[-_].*)?$").unwrap();
+    if let Some(captures) = pattern.captures(&filename[..filename.len() - expected_suffix.len()]) {
         let file_version = &captures[1];
         if compare_versions(file_version, version) != Ordering::Equal {
             bail!("版本信息不一致: API 返回 {version}, 更新包文件名为 {file_version}");
@@ -1379,6 +1387,15 @@ mod tests {
         assert_eq!(compare_versions("1.9.0", "1.10.0"), Ordering::Less);
         assert_eq!(compare_versions("v1.2.3", "1.2.3.0"), Ordering::Equal);
         assert_eq!(compare_versions("2.0", "10.0"), Ordering::Less);
+        assert_eq!(compare_versions("5.3.1-4", "5.3.1.4"), Ordering::Equal);
+        assert!(has_update("5.3.1.3", "5.3.1-4"));
+        assert!(
+            validate_filename_metadata("qbittorrent-5.3.1-4-amd64.fpk", "5.3.1-4", "amd64").is_ok()
+        );
+        assert!(
+            validate_filename_metadata("qbittorrent-5.3.1-5-amd64.fpk", "5.3.1-4", "amd64")
+                .is_err()
+        );
         assert_eq!(compare_versions("1.0.0", "1.0.0-rc.1"), Ordering::Greater);
         assert_eq!(
             compare_versions("1.0.0-rc.2", "1.0.0-rc.10"),

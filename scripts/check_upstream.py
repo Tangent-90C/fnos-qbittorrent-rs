@@ -255,9 +255,11 @@ def render_versions(current, qbt, libtorrent, qbt_hashes, vue_version, vue_sha25
 
 def decide(current_version, current_libtorrent, upstream, current_vue="",
            upstream_vue="", force=False, assets_changed=False):
-    parts = current_version.split(".")
+    core, separator, revision_suffix = current_version.partition("-")
+    parts = core.split(".")
     current_qbt = ".".join(parts[:3])
-    revision = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
+    revision = int(revision_suffix if separator else parts[3] if len(parts) > 3 else 0)
+    revision_format = "%s-%d" if separator else "%s.%d"
     result = {
         "has_update": False,
         "new_version": "",
@@ -269,17 +271,17 @@ def decide(current_version, current_libtorrent, upstream, current_vue="",
 
     qbt_cmp = compare_versions(upstream["qbt"], current_qbt)
     if qbt_cmp > 0:
-        result.update(has_update=True, new_version="%s.0" % upstream["qbt"],
+        result.update(has_update=True, new_version=revision_format % (upstream["qbt"], 0),
                       reason="上游 qBittorrent 升级 %s -> %s" % (current_qbt, upstream["qbt"]))
     elif qbt_cmp == 0 and current_libtorrent and \
             compare_versions(upstream["libtorrent"], current_libtorrent) > 0:
-        result.update(has_update=True, new_version="%s.%d" % (current_qbt, revision + 1),
+        result.update(has_update=True, new_version=revision_format % (current_qbt, revision + 1),
                       reason="上游 libtorrent 变更 %s -> %s" % (current_libtorrent, upstream["libtorrent"]))
     elif qbt_cmp == 0 and upstream_vue and compare_versions(upstream_vue, current_vue) > 0:
-        result.update(has_update=True, new_version="%s.%d" % (current_qbt, revision + 1),
+        result.update(has_update=True, new_version=revision_format % (current_qbt, revision + 1),
                       reason="上游 VueTorrent 升级 %s -> %s" % (current_vue, upstream_vue))
     elif qbt_cmp == 0 and assets_changed:
-        result.update(has_update=True, new_version="%s.%d" % (current_qbt, revision + 1),
+        result.update(has_update=True, new_version=revision_format % (current_qbt, revision + 1),
                       reason="上游同版本发布资产 SHA256 变更")
     elif qbt_cmp == 0 and not current_libtorrent:
         result["warning"] = ("manifest changelog 中未记录 libtorrent 版本，"
@@ -287,7 +289,7 @@ def decide(current_version, current_libtorrent, upstream, current_vue="",
                              % upstream["libtorrent"])
 
     if force and not result["has_update"]:
-        result.update(has_update=True, new_version="%s.%d" % (current_qbt, revision + 1),
+        result.update(has_update=True, new_version=revision_format % (current_qbt, revision + 1),
                       reason="强制更新（--force，上游版本未变化）")
     return result
 
@@ -324,7 +326,7 @@ def main(argv=None):
         return 2
 
     current_libtorrent = read_manifest_libtorrent(text)
-    current_qbt = ".".join(current_version.split(".")[:3])
+    current_qbt = ".".join(current_version.split("-", 1)[0].split(".")[:3])
     current_vue = str(current_lock["vuetorrent"].get("version", ""))
     log("当前版本: %s (qBittorrent %s / libtorrent %s / VueTorrent %s)"
         % (current_version, current_qbt, current_libtorrent or "未记录", current_vue or "未记录"))

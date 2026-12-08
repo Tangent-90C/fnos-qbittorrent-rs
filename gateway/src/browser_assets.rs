@@ -2,6 +2,8 @@ use serde_json::json;
 
 const COMPAT_SCRIPT: &str = include_str!("../../app/ui/gateway/compat.js");
 const SYS_LANG_TEMPLATE: &str = include_str!("../../app/ui/gateway/sys-lang.js");
+pub const PICK_CALLBACK: &str = include_str!("../../app/ui/gateway/pick-callback.html");
+pub const PICK_CALLBACK_PATH: &str = "/__qb-pick-callback.html";
 const BOOT_PLACEHOLDER: &str = include_str!("../../app/ui/gateway/boot.html");
 const INJECT_TEMPLATE: &str = include_str!("../../app/ui/gateway/inject.js");
 const PATH_PICKER_SCRIPT: &str = concat!(
@@ -34,9 +36,17 @@ pub fn injection_script(version: &str, arch: &str, prefix: &str) -> String {
     script
 }
 
-pub fn head_scripts(raw_language: &str, version: &str, arch: &str, prefix: &str) -> String {
+pub fn head_scripts(
+    raw_language: &str,
+    version: &str,
+    arch: &str,
+    prefix: &str,
+    token: &str,
+) -> String {
     format!(
-        "{}{}{}{}",
+        "<script>window.__qbtToken={};window.__qbPickCallback={};</script>{}{}{}{}",
+        json!(token),
+        json!(format!("{prefix}{PICK_CALLBACK_PATH}")),
         system_language_script(raw_language),
         COMPAT_SCRIPT,
         injection_script(version, arch, prefix),
@@ -44,16 +54,8 @@ pub fn head_scripts(raw_language: &str, version: &str, arch: &str, prefix: &str)
     )
 }
 
-pub fn api_token_script(token: &str) -> String {
-    format!("<script>window.__qbtToken={};</script>", json!(token))
-}
-
-pub fn body_scripts(token: &str, is_home: bool) -> String {
-    let mut scripts = api_token_script(token);
-    if is_home {
-        scripts.push_str(BOOT_PLACEHOLDER);
-    }
-    scripts
+pub fn body_scripts(is_home: bool) -> &'static str {
+    if is_home { BOOT_PLACEHOLDER } else { "" }
 }
 
 #[cfg(test)]
@@ -71,11 +73,18 @@ mod tests {
 
     #[test]
     fn head_scripts_include_path_picker_after_bridge() {
-        let script = head_scripts("zh-CN", "5.3.1.0", "amd64", "/app/qbittorrent");
+        let script = head_scripts(
+            "zh-CN",
+            "5.3.1.0",
+            "amd64",
+            "/app/qbittorrent",
+            "test-token",
+        );
         let bridge = script.find("window.__qbFnOS=").expect("fnOS bridge export");
         let picker = script
             .find("data-qb-fnos-path-picker")
             .expect("path picker script");
+        assert!(script.find("window.__qbtToken=").unwrap() < bridge);
         assert!(bridge < picker);
         assert!(!script.contains("__QB_UPDATE_CHECK__"));
     }

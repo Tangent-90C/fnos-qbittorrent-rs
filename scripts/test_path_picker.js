@@ -52,6 +52,9 @@ class FakeElement {
     this.children.push(child);
     return child;
   }
+  after(sibling) {
+    this.parentElement.appendChild(sibling);
+  }
   removeChild(child) {
     this.children = this.children.filter((item) => item !== child);
     child.parentElement = null;
@@ -68,7 +71,9 @@ class FakeElement {
   click() { this.dispatchEvent(new FakeEvent('click')); }
   getClientRects() { return this.hidden ? [] : [{}]; }
   matches(selector) {
-    if (selector === "input[type='text']") return this.tagName === 'INPUT' && this.type === 'text';
+    if (selector.startsWith('#')) return this.id === selector.slice(1);
+    if (selector === 'input') return this.tagName === 'INPUT';
+    if (selector === "input[type='text'], input:not([type])") return this.tagName === 'INPUT' && this.type === 'text';
     if (selector === '.v-field') return this.className.split(/\s+/).includes('v-field');
     if (selector === '.v-field__field') return this.className.split(/\s+/).includes('v-field__field');
     if (selector === ".v-dialog" || selector === "[role='dialog']") {
@@ -164,10 +169,9 @@ function addField(window, label, options = {}) {
   input.value = options.value || '';
   input.disabled = !!options.disabled;
   input.labels = [{ textContent: label }];
-  holder.appendChild(input);
-  input.isConnected = true;
-  field.appendChild(holder);
   container.appendChild(field);
+  field.appendChild(holder);
+  holder.appendChild(input);
   return { input, field, holder };
 }
 
@@ -193,6 +197,50 @@ async function main() {
   assert.strictEqual(picker.isValidPath('relative/path'), false);
   assert.strictEqual(picker.isValidPath('/vol1/../etc'), false);
   assert.strictEqual(picker.isValidPath('/vol1/a\u0000b'), false);
+
+  const nativeWindow = makeWindow();
+  const nativeInput = new FakeInput(nativeWindow.document);
+  nativeInput.className = 'pathFile';
+  nativeInput.disabled = true;
+  const excludedInput = new FakeInput(nativeWindow.document);
+  excludedInput.className = 'pathDirectory';
+  excludedInput.id = 'webui_files_location_textarea';
+  nativeWindow.document.documentElement.appendChild(nativeInput);
+  nativeWindow.document.documentElement.appendChild(excludedInput);
+  let directory;
+  nativeWindow.__qbFnOS = { pickUserFile(options) { directory = options.directory; return '/vol1/cert.pem'; } };
+  picker.install(nativeWindow);
+  const nativeButtons = nativeWindow.document.querySelectorAll('[data-qb-fnos-path-picker]');
+  assert.strictEqual(nativeButtons.length, 1);
+  nativeButtons[0].click();
+  await flush();
+  assert.strictEqual(directory, false);
+  assert.strictEqual(nativeInput.value, '/vol1/cert.pem');
+  assert.strictEqual(excludedInput.value, '');
+
+  const vueWindow = makeWindow();
+  const app = vueWindow.document.createElement('div');
+  app.id = 'app';
+  vueWindow.document.documentElement.appendChild(app);
+  const output = addField(vueWindow, '输出文件', { value: '/old/example.torrent' });
+  const move = addField(vueWindow, '移动到');
+  const search = addField(vueWindow, '搜索');
+  let emitted;
+  const historyField = { type: { __name: 'HistoryField' } };
+  app._vnode = { children: [
+    { type: { __name: 'ServerPathField' }, el: output.field,
+      props: { rules: [value => value.endsWith('.torrent')] },
+      component: { emit(event, value) { emitted = [event, value]; } } },
+    { type: { __name: 'MoveTorrentDialog' }, component: { subTree: { ...historyField, el: move.field } } },
+    { ...historyField, el: search.field }
+  ] };
+  vueWindow.__qbFnOS = { pickUserFile: () => ['/vol1/new'] };
+  picker.install(vueWindow);
+  assert(move.holder.querySelector('[data-qb-fnos-path-picker]'));
+  assert(!search.holder.querySelector('[data-qb-fnos-path-picker]'));
+  output.holder.querySelector('[data-qb-fnos-path-picker]').click();
+  await flush();
+  assert.deepStrictEqual(emitted, ['update:modelValue', '/vol1/new/example.torrent']);
 
   const window = makeWindow();
   let selected = '/vol1/下载 目录';
@@ -246,7 +294,34 @@ async function main() {
   const noSdkField = addField(noSdkWindow, 'New path');
   picker.install(noSdkWindow);
   noSdkField.holder.querySelector('[data-qb-fnos-path-picker]').click();
+  await flush();
   assert.strictEqual(noSdkWindow.__qbToastCalls.at(-1).type, 'error');
+
+  const origin = 'http://nas.example';
+  const popup = { closed: false };
+  let url;
+  let listener;
+  const authWindow = {
+    URL, Promise, crypto: require('crypto').webcrypto,
+    location: { origin },
+    __qbPickCallback: '/app/qbittorrent/__qb-pick-callback.html',
+    open(href) { url = new URL(href); return popup; },
+    addEventListener(type, handler) { listener = handler; },
+    removeEventListener() { listener = null; },
+    setTimeout, clearTimeout, setInterval, clearInterval
+  };
+  const result = picker.pickWithAuthorization(authWindow, { directory: true, sidebarGroup: ['external'] });
+  assert.strictEqual(url.pathname, '/app-auth/pick-user-file');
+  assert.strictEqual(url.searchParams.get('directory'), 'true');
+  assert.strictEqual(url.searchParams.get('redirectUri'), authWindow.__qbPickCallback);
+  const data = { type: 'qb:pick', state: url.searchParams.get('state'), status: 'success', paths: ['/vol1/data'] };
+  listener({ origin: 'http://other.example', source: popup, data });
+  listener({ origin, source: {}, data });
+  listener({ origin, source: popup, data: { ...data, state: 'wrong' } });
+  assert(listener, 'unrelated messages must not consume the pending selection');
+  listener({ origin, source: popup, data });
+  assert.strictEqual(await result, '/vol1/data');
+  assert.strictEqual(listener, null);
 
   console.log('path-picker tests passed');
 }

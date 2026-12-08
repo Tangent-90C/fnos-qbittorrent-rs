@@ -15,6 +15,7 @@ import http.server
 import json
 import os
 import pathlib
+import re
 import socketserver
 import subprocess
 import sys
@@ -110,6 +111,29 @@ def test_http(binary):
         assert 'id="qb-boot"' not in dialog
         assert 'action="/app/qbittorrent/api/v2/torrents/add"' in dialog
         assert "window.__qbtToken=" in dialog
+        assert home.index("window.__qbtToken=") < home.index("window.QBITTORRENT_APP_ARCH")
+        callback_path = "/app/qbittorrent/__qb-pick-callback.html"
+        callback = subprocess.check_output(
+            ["curl", "-fsSi", "--unix-socket", str(socket_path), f"http://localhost{callback_path}?state=test"],
+            text=True,
+        )
+        assert "cache-control: no-store" in callback.lower()
+        assert "frame-ancestors 'none'" in callback
+        assert 'type: "qb:pick"' in callback
+        assert "window.__qbtToken" not in callback
+        token = re.search(r'window\.__qbtToken="([^"]+)"', home)[1]
+        for path, expected in (("/vol1/downloads", "200"), ("/vol1/../tmp", "400")):
+            result = subprocess.check_output(
+                [
+                    "curl", "-sS", "--unix-socket", str(socket_path), "-w", "%{http_code}",
+                    "-H", f"X-Qbt-Token: {token}", "-H", "Content-Type: application/json",
+                    "--data", json.dumps({"path": path}), "http://localhost/app/qbittorrent/api/convert-path",
+                ],
+                text=True,
+            )
+            assert result.endswith(expected), result
+            if expected == "200":
+                assert json.loads(result[:-3])["displayPath"] == path
         assert "window.__qbFnOS=" in home
         assert "data-qb-fnos-path-picker" in home
         assert api["path"] == "/api/v2/torrents/info"

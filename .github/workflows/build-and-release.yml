@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: build-and-release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -53,7 +53,7 @@ jobs:
           qbt, vue, fnpack = lock['qbittorrent'], lock['vuetorrent'], lock['fnpack']
           app_version = next(line.split('=', 1)[1].strip() for line in open('manifest', encoding='utf-8')
                              if re.match(r'^version\s*=', line))
-          assert '.'.join(app_version.split('.')[:3]) == qbt['version'], 'manifest 与版本锁 qBittorrent 不一致'
+          assert re.fullmatch(re.escape(qbt['version']) + r'(?:[.-][0-9]+)?', app_version), 'manifest 与版本锁 qBittorrent 不一致'
           assert qbt['release_tag'] == 'release-%s_v%s' % (qbt['version'], qbt['libtorrent'])
           assert re.fullmatch(r'v?\d+(?:\.\d+)*', vue['version'])
           assert re.fullmatch(r'\d+(?:\.\d+)*', fnpack['version'])
@@ -255,20 +255,56 @@ jobs:
           echo "Rust gateway: $(ls -lh app/bin/qbittorrent-gateway | awk '{print $5}')"
 
       - name: Create .fpk package
+        env:
+          FNPACK_KEY: ${{ secrets.FNPACK_KEY }}
+          FNPACK_CRT: ${{ secrets.FNPACK_CRT }}
         run: |
           set -euo pipefail
           FNPACK_URL="https://static2.fnnas.com/fnpack/fnpack-${FNPACK_VER}-${{ matrix.fnpack_key }}"
           EXPECTED_SHA=$(python3 -I -c 'import json; print(json.load(open("upstream-versions.json"))["fnpack"]["sha256"]["${{ matrix.fnpack_key }}"])')
-          wget -q "${FNPACK_URL}" -O fnpack
-          printf '%s  %s\n' "${EXPECTED_SHA}" fnpack | sha256sum -c -
+          for attempt in 1 2 3 4; do
+            if timeout 120 wget -nv --timeout=20 --tries=1 "${FNPACK_URL}" -O fnpack &&
+                printf '%s  %s\n' "${EXPECTED_SHA}" fnpack | sha256sum -c -; then
+              break
+            fi
+            if [ "$attempt" = 4 ]; then
+              echo "::error::fnpack 下载或 SHA256 校验失败"
+              exit 1
+            fi
+            sleep 5
+          done
           chmod +x fnpack
+          ./fnpack --help > fnpack-help.txt
+          grep -qi version fnpack-help.txt
+          chmod +x cmd/* app/bin/*
           for file in manifest ICON.PNG ICON_256.PNG README.md LICENSE THIRD_PARTY_LICENSES.md app cmd config wizard; do
             if [ ! -e "$file" ]; then
               echo "::error::Required file/directory '$file' not found!"
               exit 1
             fi
           done
-          ./fnpack build .
+          sign_args=()
+          HELP="$(./fnpack build --help)"
+          if [[ "$HELP" == *--nosign* ]]; then
+            if [[ -n "$FNPACK_KEY" && -n "$FNPACK_CRT" ]]; then
+              cert_dir="$(mktemp -d)"
+              trap 'rm -rf "$cert_dir"' EXIT
+              chmod 700 "$cert_dir"
+              printf '%s\n' "$FNPACK_KEY" > "$cert_dir/developer.key"
+              printf '%s\n' "$FNPACK_CRT" > "$cert_dir/developer.crt"
+              sign_args=(--key "$cert_dir/developer.key" --cert "$cert_dir/developer.crt")
+            elif [[ -z "$FNPACK_KEY" && -z "$FNPACK_CRT" ]]; then
+              sign_args=(--nosign)
+            else
+              echo "::error::FNPACK_KEY 和 FNPACK_CRT 必须成对配置"
+              exit 1
+            fi
+          fi
+          ./fnpack build "${sign_args[@]}" .
+          if [[ "${sign_args[0]:-}" == --key ]]; then
+            tar -tf qbittorrent.fpk > fpk-entries.txt
+            grep -qx 'META-INF/signature.json' fpk-entries.txt
+          fi
           test -f qbittorrent.fpk
           PACKAGE_NAME="qbittorrent-${APP_VERSION}-${{ matrix.arch }}.fpk"
           mv qbittorrent.fpk "${PACKAGE_NAME}"
@@ -320,12 +356,31 @@ jobs:
 
       - name: Publish Release with Changelog
         run: |
+          set -euo pipefail
           CHANGELOG=$(grep -m1 "^changelog" manifest | sed 's/changelog\s*=\s*//' | sed 's/<br>/\n/g')
           TAG="${{ github.ref_name }}"
-          gh release create "$TAG" \
-            artifacts/qBittorrent-arm64-fpk/*.fpk \
-            artifacts/qBittorrent-amd64-fpk/*.fpk \
-            --title "$TAG" \
-            --notes "$CHANGELOG"
+          ARTIFACTS=(
+            artifacts/qBittorrent-arm64-fpk/*.fpk
+            artifacts/qBittorrent-amd64-fpk/*.fpk
+          )
+          for asset in "${ARTIFACTS[@]}"; do
+            test -f "$asset"
+          done
+          # The dotted bridge stays discoverable by installed versions that sort 5.3.1-N as a downgrade.
+          latest=()
+          case "$TAG" in
+            v5.3.1-*) latest=(--latest=false) ;;
+            v5.3.1.3) latest=(--latest) ;;
+          esac
+          if uploaded=$(gh release view "$TAG" --json assets --jq '.assets[].name'); then
+            for asset in "${ARTIFACTS[@]}"; do
+              if ! grep -Fxq "${asset##*/}" <<< "$uploaded"; then
+                gh release upload "$TAG" "$asset"
+              fi
+            done
+          else
+            gh release create "$TAG" "${ARTIFACTS[@]}" --verify-tag "${latest[@]}" --title "$TAG" --notes "$CHANGELOG"
+          fi
+          gh release view "$TAG" --json url --jq .url
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
