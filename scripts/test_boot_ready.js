@@ -81,4 +81,46 @@ const loading = runBoot({});
 loading.timeouts.find((timer) => timer.delay === 250).callback();
 assert.strictEqual(loading.boot.style.opacity, '1', 'loading overlay should remain visible before either UI is ready');
 
-console.log('boot overlay tests passed');
+const injection = fs.readFileSync(path.join(root, 'app', 'ui', 'gateway', 'inject.js'), 'utf8');
+const frameScript = Array.from(injection.matchAll(/<script>([\s\S]*?)<\/script>/g))
+  .find(([, script]) => script.includes('__QB_UPDATE_CHECK__'))[1];
+
+function runFrame(route, { embedded = true, vue = false, blocked = false } = {}) {
+  const location = new URL(route, 'http://fnos.test/app/qbittorrent/');
+  const opened = [];
+  const buttons = [];
+  const window = {
+    location,
+    frameElement: { closest() { return null; } },
+    __qbPickCallback: '/app/qbittorrent/__qb-pick-callback.html',
+    addEventListener() {},
+    open(href) {
+      opened.push(href);
+      return blocked ? null : {};
+    }
+  };
+  window.self = window;
+  window.top = embedded ? {} : window;
+  const document = {
+    readyState: 'complete',
+    getElementById(id) { return vue && id === 'app' ? {} : null; },
+    createElement() { return { style: {} }; },
+    body: { appendChild(button) { buttons.push(button); } }
+  };
+  vm.runInNewContext(frameScript, {
+    document, location, window, setTimeout() {}, setInterval() {},
+    fetch: async () => ({ json: async () => ({}) }),
+    console: { warn(...message) { assert.fail(message.join(' ')); } }
+  });
+  return { buttons, opened };
+}
+
+assert.strictEqual(runFrame('./').opened.length, 1, 'the fnOS desktop frame opens the native homepage in a tab');
+assert.strictEqual(runFrame('index.html?test=1').opened.length, 1, 'index.html is also a homepage');
+assert.strictEqual(runFrame('./', { blocked: true }).buttons.length, 1, 'blocked popups leave the manual button');
+assert.strictEqual(runFrame('./', { vue: true }).opened.length, 0, 'VueTorrent stays in the desktop frame');
+assert.strictEqual(runFrame('./', { embedded: false }).opened.length, 0, 'a standalone homepage stays in its tab');
+assert.deepStrictEqual(runFrame('download.html'), { buttons: [], opened: [] }, 'the magnet link dialog stays inside WebUI');
+assert.deepStrictEqual(runFrame('addtorrent.html?source=test'), { buttons: [], opened: [] }, 'the confirmation dialog stays inside WebUI');
+
+console.log('boot overlay and browser tab tests passed');

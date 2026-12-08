@@ -4,7 +4,7 @@
 
 > 📌 本项目基于原作者 [@sushazhi](https://github.com/sushazhi) 的 [fnos-qbittorrent](https://github.com/sushazhi/fnos-qbittorrent) 改写，主要变更是将原 Python 网关重写为零 Python 运行时的 Rust 网关。感谢原项目的安装打包、统一网关接入与功能设计。
 
-![qBittorrent](https://img.shields.io/badge/qBittorrent-5.3.1--4-blue?style=flat-square&logo=qbittorrent)
+![qBittorrent](https://img.shields.io/badge/qBittorrent-5.3.1--5-blue?style=flat-square&logo=qbittorrent)
 ![VueTorrent](https://img.shields.io/badge/VueTorrent-2.38.0-purple?style=flat-square&logo=vue.js)
 ![Platform](https://img.shields.io/badge/Platform-fnOS_1.1.31+-green?style=flat-square&logo=nas)
 ![MCP](https://img.shields.io/badge/MCP-%E2%9C%93%20AI%E6%8E%A5%E5%85%A5-8A2BE2?style=flat-square)
@@ -92,13 +92,13 @@ Rust 网关针对 fnOS 的 Debian / glibc 环境编译，运行时不依赖 Pyth
 
 1. 打开 **应用中心** → 左下角 **手动安装**
 2. 选择对应架构的fpk文件：
-   - x86设备：`qbittorrent-5.3.1-4-amd64.fpk`
-   - ARM设备：`qbittorrent-5.3.1-4-arm64.fpk`
+   - x86设备：`qbittorrent-5.3.1-5-amd64.fpk`
+   - ARM设备：`qbittorrent-5.3.1-5-arm64.fpk`
 
 或命令行：
 
 ```bash
-appcenter-cli install-local qbittorrent-5.3.1-4-arm64.fpk
+appcenter-cli install-local qbittorrent-5.3.1-5-arm64.fpk
 ```
 
 ---
