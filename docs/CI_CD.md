@@ -20,7 +20,7 @@ Release 不是独立工作流，而是 `build-and-release.yml` 的 `release` job
 - VueTorrent 版本与 `vuetorrent.zip` SHA256；
 - fnpack 版本及各构建平台二进制的 SHA256。
 
-CI 与 `build.py` 不再查询 `latest`，也不会按 API 返回顺序选择版本。所有下载（包括缓存命中）都校验类型、架构、静态链接属性和锁文件中的 SHA256。`manifest` 的应用版本前三段必须与版本锁中的 qBittorrent 版本一致，第四段为本仓库修订号。
+CI 与 `build.py` 按版本锁下载并校验上游资产，包含缓存命中。`manifest` 采用 `x.y.z-N`，前三段与 qBittorrent 的锁定版本一致，`N` 是本仓库修订号。过渡版使用旧的 `x.y.z.N` 格式。
 
 Rust 网关使用 `x86_64-unknown-linux-musl` / `aarch64-unknown-linux-musl` target 编译。CI 检查 `cargo fmt`、`cargo clippy -D warnings`、`cargo test`，并断言网关和 qBittorrent 均为无 `PT_INTERP`、无 `DT_NEEDED` 的静态 ELF。运行目录只包含 `qbittorrent-nox` 与 `qbittorrent-gateway`，不再打包 `gateway-proxy.py`、`mcp-server.py`、`qbt_password.py` 或其他 Python 文件。
 
@@ -44,7 +44,7 @@ GitHub release asset 的官方 `digest` 优先用于写入版本锁；旧 releas
 
 | 上游情况 | 处理 |
 | --- | --- |
-| qBittorrent 版本更高 | `version = <上游版本>.0` |
+| qBittorrent 版本更高 | `version = <上游版本>-0` |
 | qBittorrent 相同，libtorrent 更高 | 修订号 +1 |
 | qBittorrent/libtorrent 相同，VueTorrent 更高 | 修订号 +1 |
 | 版本相同但发布资产 SHA256 改变 | 修订号 +1 |
@@ -71,7 +71,7 @@ git add manifest upstream-versions.json
 gh workflow run build-and-release.yml --ref "v<version>"
 ```
 
-该事件不受递归限制，工作流需要 `actions: write`。若对已发布版本重复 `force`，Release job 的 `gh release create` 会因 Release 已存在而失败；此时应递增修订号或先处理同名 Release/tag。
+该事件不受递归限制，工作流需要 `actions: write`。重跑同一标签的 Release 作业会补传缺少的架构包。
 
 ### 本地运行
 
