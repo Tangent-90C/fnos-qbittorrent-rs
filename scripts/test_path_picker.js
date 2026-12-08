@@ -141,6 +141,7 @@ function makeWindow() {
     document: doc,
     Promise,
     Event: FakeEvent,
+    CustomEvent: FakeEvent,
     HTMLInputElement: FakeInput,
     MutationObserver: class {
       constructor(callback) { this.callback = callback; window.observer = this; }
@@ -200,6 +201,7 @@ async function main() {
   assert.strictEqual(picker.isValidPath('/vol1/a\u0000b'), false);
 
   const nativeWindow = makeWindow();
+  nativeWindow.Event = function (event) { return event.type.indexOf('key'); };
   const nativeInput = new FakeInput(nativeWindow.document);
   nativeInput.className = 'pathFile';
   nativeInput.disabled = true;
@@ -208,6 +210,10 @@ async function main() {
   excludedInput.id = 'webui_files_location_textarea';
   nativeWindow.document.documentElement.appendChild(nativeInput);
   nativeWindow.document.documentElement.appendChild(excludedInput);
+  const nativeEvents = [];
+  for (const type of ['input', 'change']) {
+    nativeInput.addEventListener(type, (event) => nativeEvents.push([event.type, event.bubbles]));
+  }
   let directory;
   nativeWindow.__qbFnOS = { pickUserFile(options) { directory = options.directory; return '/vol1/cert.pem'; } };
   picker.install(nativeWindow);
@@ -217,6 +223,8 @@ async function main() {
   await flush();
   assert.strictEqual(directory, false);
   assert.strictEqual(nativeInput.value, '/vol1/cert.pem');
+  assert.deepStrictEqual(nativeEvents, [['input', true], ['change', true]]);
+  assert.deepStrictEqual(nativeWindow.__qbToastCalls, []);
   assert.strictEqual(excludedInput.value, '');
 
   const vueWindow = makeWindow();
@@ -291,6 +299,32 @@ async function main() {
   await flush();
   assert.strictEqual(target.input.value, beforeCancel);
 
+  const desktop = makeWindow();
+  const desktopField = addField(desktop, 'Default Save Path (complete)');
+  desktop.__qbPickCallback = '/app/qbittorrent/__qb-pick-callback.html';
+  let writable = true;
+  let grants = 0;
+  desktop.fetch = async () => ({ json: async () => ({ writable }) });
+  desktop.__qbFnOS = {
+    has: () => true,
+    pickUserFile() { assert.fail('the directory picker should use pickFile'); },
+    async pickFile() { return ['/vol2/shared']; },
+    async authorizeUserFile(path) {
+      assert.strictEqual(path, '/vol2/shared');
+      grants += 1;
+      return { code: 0, data: true };
+    }
+  };
+  picker.install(desktop);
+  desktopField.holder.querySelector('[data-qb-fnos-path-picker]').click();
+  await flush();
+  assert.strictEqual(desktopField.input.value, '/vol2/shared');
+  assert.strictEqual(grants, 0);
+  writable = false;
+  desktopField.holder.querySelector('[data-qb-fnos-path-picker]').click();
+  await flush();
+  assert.strictEqual(grants, 1);
+
   const noSdkWindow = makeWindow();
   const noSdkField = addField(noSdkWindow, 'New path');
   picker.install(noSdkWindow);
@@ -299,20 +333,33 @@ async function main() {
   assert.strictEqual(noSdkWindow.__qbToastCalls.at(-1).type, 'error');
 
   const origin = 'http://nas.example';
-  const popup = { closed: false };
   let url;
   let listener;
+  const popup = {
+    closed: false,
+    location: { replace(href) { url = new URL(href); } },
+    close() { this.closed = true; }
+  };
+  writable = true;
+  const checkedPaths = [];
   const authWindow = {
     URL, Promise, crypto: require('crypto').webcrypto,
     location: { origin },
     __qbPickCallback: '/app/qbittorrent/__qb-pick-callback.html',
-    open(href) { url = new URL(href); return popup; },
+    __qbtToken: 'test-token',
+    open(href) { url = new URL(href); popup.closed = false; return popup; },
+    async fetch(endpoint, request) {
+      assert.strictEqual(endpoint, '/app/qbittorrent/api/check-directory');
+      assert.strictEqual(request.headers['X-Qbt-Token'], 'test-token');
+      checkedPaths.push(JSON.parse(request.body).path);
+      return { json: async () => ({ writable }) };
+    },
     addEventListener(type, handler) { listener = handler; },
     removeEventListener() { listener = null; },
     setTimeout, clearTimeout, setInterval, clearInterval
   };
   const result = picker.pickWithAuthorization(authWindow, { directory: true, sidebarGroup: ['external'] });
-  assert.strictEqual(url.pathname, '/app-auth/pick-user-file');
+  assert.strictEqual(url.pathname, '/app-auth/pick-file');
   assert.strictEqual(url.searchParams.get('directory'), 'true');
   assert.strictEqual(url.searchParams.get('redirectUri'), authWindow.__qbPickCallback);
   const data = { type: 'qb:pick', state: url.searchParams.get('state'), status: 'success', paths: ['/vol1/data'] };
@@ -323,11 +370,12 @@ async function main() {
   listener({ origin, source: popup, data });
   assert.strictEqual(await result, '/vol1/data');
   assert.strictEqual(listener, null);
+  assert(popup.closed);
+  assert.deepStrictEqual(checkedPaths, ['/vol1/data']);
 
   const callbackPage = fs.readFileSync(path.join(__dirname, '..', 'app', 'ui', 'gateway', 'pick-callback.html'), 'utf8');
   const callbackScript = callbackPage.match(/<script>([\s\S]*?)<\/script>/)[1];
-  function authorize(query) {
-    const result = picker.pickWithAuthorization(authWindow, { directory: true, sidebarGroup: [] });
+  function sendCallback(query) {
     const location = { origin, search: new URLSearchParams({ state: url.searchParams.get('state'), ...query }).toString() };
     const opener = {
       postMessage(data, targetOrigin) {
@@ -335,14 +383,35 @@ async function main() {
         listener({ origin, source: popup, data });
       }
     };
-    vm.runInNewContext(callbackScript, { location, window: { opener }, URLSearchParams, setTimeout() {} });
+    vm.runInNewContext(callbackScript, { location, window: { opener }, URLSearchParams });
+  }
+  function authorize(query, directory = true) {
+    const result = picker.pickWithAuthorization(authWindow, { directory, sidebarGroup: [] });
+    sendCallback(query);
     return result;
   }
 
   assert.strictEqual(await authorize({ status: 'success', path: JSON.stringify(['/vol1/data']) }), '/vol1/data');
-  assert.strictEqual(await authorize({ status: 'cancel' }), null);
-  await assert.rejects(authorize({ status: 'error', error: 'access_denied' }), /未授予.*access_denied/);
+  assert.strictEqual(await authorize({ status: 'cancel', error: 'access_denied' }), null);
+  await assert.rejects(authorize({ status: 'error', error: 'access_denied' }), /文件选择或授权失败（access_denied）/);
   await assert.rejects(authorize({ status: 'success' }), /未返回有效的文件路径/);
+  assert.strictEqual(await authorize({ status: 'success', path: JSON.stringify(['/vol1/cert.pem']) }, false), '/vol1/cert.pem');
+  assert.strictEqual(url.pathname, '/app-auth/pick-user-file');
+
+  writable = false;
+  const needsGrant = picker.pickWithAuthorization(authWindow, { directory: true, sidebarGroup: [] });
+  const firstState = url.searchParams.get('state');
+  sendCallback({ status: 'success', path: JSON.stringify(['/vol2/共享 目录']) });
+  await flush();
+  assert.strictEqual(url.pathname, '/app-auth/authorize-user-file');
+  assert.strictEqual(url.searchParams.get('path'), '/vol2/共享 目录');
+  assert.notStrictEqual(url.searchParams.get('state'), firstState);
+  assert(!popup.closed);
+  sendCallback({ status: 'success', state: firstState });
+  assert(!popup.closed);
+  sendCallback({ status: 'success' });
+  assert.strictEqual(await needsGrant, '/vol2/共享 目录');
+  assert(popup.closed);
 
   console.log('path-picker tests passed');
 }

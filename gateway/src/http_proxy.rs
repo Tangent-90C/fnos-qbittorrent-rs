@@ -182,6 +182,13 @@ pub async fn proxy_request(
             continue;
         }
         if let Ok(value) = value.to_str() {
+            // Keep the same-origin fnOS picker connected to the WebUI it was opened from.
+            let value =
+                if is_html && lower == "cross-origin-opener-policy" && value == "same-origin" {
+                    "same-origin-allow-popups"
+                } else {
+                    value
+                };
             out_headers.push((key.as_str().to_string(), value.to_string()));
         }
     }
@@ -201,14 +208,18 @@ pub async fn proxy_request(
             .collect()
             .await
             .context("failed to read HTML body")?;
-        let raw_language = state.raw_language.read().await.clone();
-        let head = browser_assets::head_scripts(
-            &raw_language,
-            &state.config.current_version,
-            &state.config.current_arch,
-            &state.config.prefix,
-            &state.api_token,
-        );
+        // The native WebUI already loads these fragments into an injected document.
+        let head = if path.starts_with("/views/") {
+            String::new()
+        } else {
+            browser_assets::head_scripts(
+                &state.raw_language.read().await,
+                &state.config.current_version,
+                &state.config.current_arch,
+                &state.config.prefix,
+                &state.api_token,
+            )
+        };
         let body_scripts = browser_assets::body_scripts(is_home);
         let rewritten = html::rewrite_and_inject(
             collected.to_bytes().as_ref(),

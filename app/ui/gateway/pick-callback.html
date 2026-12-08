@@ -19,7 +19,6 @@
       error: query.get("error"),
       paths: paths
     }, location.origin);
-    setTimeout(function () { window.close(); }, 100);
     return;
   }
   document.getElementById("status").textContent = "可以关闭此窗口并返回 qBittorrent。";

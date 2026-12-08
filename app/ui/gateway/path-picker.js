@@ -155,32 +155,61 @@
     (doc.head || doc.documentElement).appendChild(style);
   }
 
+  function checkDirectory(window, path) {
+    if (!isValidPath(path)) {
+      return window.Promise.reject(new Error("fnOS 未返回有效的目录路径"));
+    }
+    var endpoint = window.__qbPickCallback.replace("__qb-pick-callback.html", "api/check-directory");
+    return window.fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Qbt-Token": window.__qbtToken },
+      body: JSON.stringify({ path: path })
+    }).then(function (response) {
+      return response.json();
+    }).then(function (data) {
+      if (typeof data.writable !== "boolean") throw new Error("目录权限检查失败");
+      return data.writable;
+    });
+  }
+
   function pickWithAuthorization(window, options) {
     return new window.Promise(function (resolve, reject) {
       if (!window.__qbPickCallback) {
         reject(new Error("fnOS 文件选择器不可用"));
         return;
       }
-      var random = window.crypto.getRandomValues(new Uint32Array(4));
-      var state = Array.from(random, function (value) { return value.toString(16).padStart(8, "0"); }).join("");
-      var url = new window.URL("/app-auth/pick-user-file", window.location.origin);
-      url.searchParams.set("appName", "qbittorrent");
-      url.searchParams.set("state", state);
-      url.searchParams.set("redirectUri", window.__qbPickCallback);
-      url.searchParams.set("sidebarGroup", options.sidebarGroup.join(","));
-      if (options.directory) {
-        url.searchParams.set("directory", "true");
+      var state;
+      function authUrl(method, path) {
+        var random = window.crypto.getRandomValues(new Uint32Array(4));
+        state = Array.from(random, function (value) { return value.toString(16).padStart(8, "0"); }).join("");
+        var url = new window.URL("/app-auth/" + method, window.location.origin);
+        url.searchParams.set("appName", "qbittorrent");
+        url.searchParams.set("state", state);
+        url.searchParams.set("redirectUri", window.__qbPickCallback);
+        if (path) {
+          url.searchParams.set("path", path);
+        } else {
+          url.searchParams.set("sidebarGroup", options.sidebarGroup.join(","));
+          if (options.directory) url.searchParams.set("directory", "true");
+        }
+        return url.href;
       }
-      var popup = window.open(url.href, "_blank", "popup,width=780,height=660");
+      var popup = window.open(authUrl(options.directory ? "pick-file" : "pick-user-file"),
+        "_blank", "popup,width=780,height=660");
       if (!popup) {
         reject(new Error("浏览器拦截了选择窗口，请允许本站弹出窗口后重试"));
         return;
       }
 
+      var finished = false;
+      var selectedDirectory;
       function finish(path, error) {
+        if (finished) return;
+        finished = true;
         window.clearTimeout(timeout);
         window.clearInterval(poll);
         window.removeEventListener("message", receive);
+        if (!popup.closed) popup.close();
         if (error) {
           reject(error);
         } else {
@@ -191,31 +220,41 @@
       function receive(event) {
         var data = event.data;
         if (event.origin !== window.location.origin || event.source !== popup ||
-            !data || data.type !== "qb:pick" || data.state !== state) {
+            !state || !data || data.type !== "qb:pick" || data.state !== state) {
           return;
         }
+        state = null;
         if (data.status === "cancel") {
           finish(null);
         } else if (data.status === "success") {
-          var path = Array.isArray(data.paths) ? data.paths[0] : null;
-          finish(path, isValidPath(path) ? null : new Error("fnOS 未返回有效的文件路径"));
-        } else if (data.error === "access_denied") {
-          finish(null, new Error("fnOS 未授予 qBittorrent 访问所选路径的权限（access_denied）"));
+          var path = selectedDirectory || normalizeSelection(data);
+          if (!isValidPath(path)) {
+            finish(null, new Error("fnOS 未返回有效的文件路径"));
+          } else if (!options.directory || selectedDirectory) {
+            finish(path);
+          } else {
+            checkDirectory(window, path).then(function (writable) {
+              if (finished || popup.closed) return;
+              if (writable) {
+                finish(path);
+              } else {
+                selectedDirectory = path;
+                popup.location.replace(authUrl("authorize-user-file", path));
+              }
+            }).catch(function (error) { finish(null, error); });
+          }
         } else {
           var code = typeof data.error === "string" && /^[a-z0-9_-]{1,64}$/i.test(data.error) ? data.error : "";
-          finish(null, new Error("fnOS 文件授权失败" + (code ? "（" + code + "）" : "（未返回错误代码）")));
+          finish(null, new Error("fnOS 文件选择或授权失败" + (code ? "（" + code + "）" : "（未返回错误代码）")));
         }
       }
 
       window.addEventListener("message", receive);
       var timeout = window.setTimeout(function () {
-        popup.close();
         finish(null, new Error("文件选择超时"));
       }, 600000);
       var poll = window.setInterval(function () {
-        if (popup.closed) {
-          window.setTimeout(function () { finish(null); }, 0);
-        }
+        if (popup.closed) finish(null);
       }, 500);
     });
   }
@@ -309,8 +348,9 @@
       } else {
         input.value = path;
       }
-      input.dispatchEvent(new window.Event("input", { bubbles: true }));
-      input.dispatchEvent(new window.Event("change", { bubbles: true }));
+      // The native WebUI's MooTools replaces window.Event.
+      input.dispatchEvent(new window.CustomEvent("input", { bubbles: true }));
+      input.dispatchEvent(new window.CustomEvent("change", { bubbles: true }));
     }
 
     function decorate(input, field, mode, native) {
@@ -362,7 +402,10 @@
       var sdk = window.__qbFnOS;
       var useHost = !hostUnavailable && sdk && typeof sdk.pickUserFile === "function" &&
         (typeof sdk.has !== "function" || sdk.has("pickUserFile"));
-      var request = useHost ? sdk.pickUserFile(options) : pickWithAuthorization(window, options);
+      var checkOnHost = useHost && options.directory && sdk.has &&
+        sdk.has("pickFile") && sdk.has("authorizeUserFile");
+      var request = !useHost ? pickWithAuthorization(window, options) :
+        checkOnHost ? sdk.pickFile(options) : sdk.pickUserFile(options);
       return window.Promise.resolve(request).then(normalizeSelection, function (error) {
         if (/cancel/i.test(error && error.message)) return null;
         if (useHost && window.__qbPickCallback) {
@@ -370,6 +413,16 @@
           throw new Error("fnOS 桌面选择器调用失败，请再点一次打开授权窗口");
         }
         throw error;
+      }).then(function (path) {
+        if (!path || !checkOnHost) return path;
+        return checkDirectory(window, path).then(function (writable) {
+          if (writable) return path;
+          return sdk.authorizeUserFile(path).then(function (result) {
+            if (!result || result.data === false) return null;
+            if (result.code !== 0) throw new Error(result.msg || "fnOS 文件授权失败");
+            return path;
+          });
+        });
       });
     }
 

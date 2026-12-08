@@ -21,6 +21,7 @@ use crate::{
 const OWNED_APIS: &[&str] = &[
     "/api/download-path",
     "/api/convert-path",
+    "/api/check-directory",
     "/api/set-save-path",
     "/api/mcp/config",
     "/api/mcp/key/rotate",
@@ -50,6 +51,7 @@ pub async fn handle_owned_api(
     match path {
         "/api/download-path" => download_path(state).await,
         "/api/convert-path" => convert_path(req, state).await,
+        "/api/check-directory" => check_directory(req).await,
         "/api/set-save-path" => set_save_path(req, state).await,
         "/api/mcp/config" => mcp_config(req, state).await,
         "/api/mcp/key/rotate" => rotate_api_key(state).await,
@@ -169,6 +171,41 @@ async fn convert_path(req: Request<Incoming>, state: &AppState) -> Response<Prox
         200,
         serde_json::json!({"success": true, "displayPath": semantic_path(state, path).await}),
     )
+}
+
+async fn check_directory(req: Request<Incoming>) -> Response<ProxyBody> {
+    if req.method() != hyper::Method::POST {
+        return empty_response(405, vec![("Allow".into(), "POST".into())]);
+    }
+    let body = match read_json_body(req).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let path = body.get("path").and_then(serde_json::Value::as_str);
+    let Some(path) = path.filter(|path| is_safe_path(path)) else {
+        return json_response(400, serde_json::json!({"error": "文件路径无效"}));
+    };
+    let path = path.to_owned();
+    let writable = tokio::task::spawn_blocking(move || {
+        if !std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_dir()) {
+            return false;
+        }
+        let path = std::ffi::CString::new(path).expect("validated path has no NUL");
+        // SAFETY: `path` stays alive and NUL-terminated for the call.
+        unsafe {
+            libc::faccessat(
+                libc::AT_FDCWD,
+                path.as_ptr(),
+                libc::W_OK | libc::X_OK,
+                libc::AT_EACCESS,
+            ) == 0
+        }
+    })
+    .await;
+    match writable {
+        Ok(writable) => json_response(200, serde_json::json!({"writable": writable})),
+        Err(_) => json_response(500, serde_json::json!({"error": "目录权限检查失败"})),
+    }
 }
 
 async fn set_save_path(req: Request<Incoming>, state: &AppState) -> Response<ProxyBody> {

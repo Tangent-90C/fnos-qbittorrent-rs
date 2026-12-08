@@ -19,6 +19,7 @@ http-body-util = "0.1"
 httparse = "1"
 hyper = { version = "1", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "server-graceful", "tokio"] }
+libc = "0.2"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 rand = "0.8"
 regex = "1"

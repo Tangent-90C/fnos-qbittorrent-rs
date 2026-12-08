@@ -42,6 +42,9 @@ class HttpHandler(http.server.BaseHTTPRequestHandler):
                 b'</body></html>'
             )
             content_type = "text/html"
+        elif self.path == "/views/rss.html":
+            body = b'<script>const markup = `<head></head><body>RSS</body>`;</script>'
+            content_type = "text/html"
         else:
             body = (
                 b'<html><head><title>qbt</title></head><body>'
@@ -50,6 +53,7 @@ class HttpHandler(http.server.BaseHTTPRequestHandler):
             content_type = "text/html"
         self.send_response(200)
         self.send_header("Content-Type", content_type)
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -99,12 +103,18 @@ def test_http(binary):
     )
     try:
         wait_for_socket(socket_path, process)
-        home = curl_unix(socket_path, "/app/qbittorrent/")
+        home = subprocess.check_output(
+            ["curl", "-fsSi", "--unix-socket", str(socket_path), "http://localhost/app/qbittorrent/"],
+            text=True,
+        )
         index = curl_unix(socket_path, "/app/qbittorrent/index.html")
         dialog = curl_unix(socket_path, "/app/qbittorrent/download.html")
+        rss = curl_unix(socket_path, "/app/qbittorrent/views/rss.html")
         api = json.loads(curl_unix(socket_path, "/app/qbittorrent/api/v2/torrents/info"))
         ping = json.loads(curl_unix(socket_path, "/app/qbittorrent/backend/ping"))
         assert "/app/qbittorrent/img/a.png" in home
+        assert "cross-origin-opener-policy: same-origin-allow-popups" in home.lower()
+        assert rss == '<script>const markup = `<head></head><body>RSS</body>`;</script>'
         assert "window.__qbtToken=" in home
         assert 'id="qb-boot"' in home
         assert 'id="qb-boot"' in index
@@ -134,6 +144,27 @@ def test_http(binary):
             assert result.endswith(expected), result
             if expected == "200":
                 assert json.loads(result[:-3])["displayPath"] == path
+        read_only_dir = root / "read only"
+        read_only_dir.mkdir(mode=0o555)
+        for path, auth_token, status, writable in (
+            (root, token, "200", True),
+            (read_only_dir, token, "200", os.access(read_only_dir, os.W_OK | os.X_OK)),
+            (config, token, "200", False),
+            (root, "invalid-token", "403", None),
+            (root / "..", token, "400", None),
+        ):
+            result = subprocess.check_output(
+                [
+                    "curl", "-sS", "--unix-socket", str(socket_path), "-w", "%{http_code}",
+                    "-H", f"X-Qbt-Token: {auth_token}", "-H", "Content-Type: application/json",
+                    "--data", json.dumps({"path": str(path)}),
+                    "http://localhost/app/qbittorrent/api/check-directory",
+                ],
+                text=True,
+            )
+            assert result.endswith(status), result
+            if writable is not None:
+                assert json.loads(result[:-3])["writable"] is writable
         assert "window.__qbFnOS=" in home
         assert "data-qb-fnos-path-picker" in home
         assert api["path"] == "/api/v2/torrents/info"
