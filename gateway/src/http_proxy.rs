@@ -208,7 +208,7 @@ pub async fn proxy_request(
             &state.config.current_arch,
             &state.config.prefix,
         );
-        let body_scripts = browser_assets::body_scripts(&state.api_token);
+        let body_scripts = browser_assets::body_scripts(&state.api_token, is_home);
         let rewritten = html::rewrite_and_inject(
             collected.to_bytes().as_ref(),
             &content_encoding,

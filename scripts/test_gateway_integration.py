@@ -34,6 +34,13 @@ class HttpHandler(http.server.BaseHTTPRequestHandler):
                 }
             ).encode()
             content_type = "application/json"
+        elif self.path == "/download.html":
+            body = (
+                b'<html><head></head><body>'
+                b'<form id="download_frame" action="/api/v2/torrents/add"></form>'
+                b'</body></html>'
+            )
+            content_type = "text/html"
         else:
             body = (
                 b'<html><head><title>qbt</title></head><body>'
@@ -92,11 +99,17 @@ def test_http(binary):
     try:
         wait_for_socket(socket_path, process)
         home = curl_unix(socket_path, "/app/qbittorrent/")
+        index = curl_unix(socket_path, "/app/qbittorrent/index.html")
+        dialog = curl_unix(socket_path, "/app/qbittorrent/download.html")
         api = json.loads(curl_unix(socket_path, "/app/qbittorrent/api/v2/torrents/info"))
         ping = json.loads(curl_unix(socket_path, "/app/qbittorrent/backend/ping"))
         assert "/app/qbittorrent/img/a.png" in home
         assert "window.__qbtToken=" in home
-        assert "qb-boot" in home
+        assert 'id="qb-boot"' in home
+        assert 'id="qb-boot"' in index
+        assert 'id="qb-boot"' not in dialog
+        assert 'action="/app/qbittorrent/api/v2/torrents/add"' in dialog
+        assert "window.__qbtToken=" in dialog
         assert "window.__qbFnOS=" in home
         assert "data-qb-fnos-path-picker" in home
         assert api["path"] == "/api/v2/torrents/info"

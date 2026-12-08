@@ -48,8 +48,12 @@ pub fn api_token_script(token: &str) -> String {
     format!("<script>window.__qbtToken={};</script>", json!(token))
 }
 
-pub fn body_scripts(token: &str) -> String {
-    format!("{}{}", api_token_script(token), BOOT_PLACEHOLDER)
+pub fn body_scripts(token: &str, is_home: bool) -> String {
+    let mut scripts = api_token_script(token);
+    if is_home {
+        scripts.push_str(BOOT_PLACEHOLDER);
+    }
+    scripts
 }
 
 #[cfg(test)]
