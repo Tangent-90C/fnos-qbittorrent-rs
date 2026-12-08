@@ -3,6 +3,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const picker = require(path.join(__dirname, '..', 'app', 'ui', 'gateway', 'path-picker.js'));
 const inject = fs.readFileSync(path.join(__dirname, '..', 'app', 'ui', 'gateway', 'inject.js'), 'utf8');
 const expectedGroups = '["myFiles","otherShare","external","remote","favorites","team"]';
@@ -322,6 +323,26 @@ async function main() {
   listener({ origin, source: popup, data });
   assert.strictEqual(await result, '/vol1/data');
   assert.strictEqual(listener, null);
+
+  const callbackPage = fs.readFileSync(path.join(__dirname, '..', 'app', 'ui', 'gateway', 'pick-callback.html'), 'utf8');
+  const callbackScript = callbackPage.match(/<script>([\s\S]*?)<\/script>/)[1];
+  function authorize(query) {
+    const result = picker.pickWithAuthorization(authWindow, { directory: true, sidebarGroup: [] });
+    const location = { origin, search: new URLSearchParams({ state: url.searchParams.get('state'), ...query }).toString() };
+    const opener = {
+      postMessage(data, targetOrigin) {
+        assert.strictEqual(targetOrigin, origin);
+        listener({ origin, source: popup, data });
+      }
+    };
+    vm.runInNewContext(callbackScript, { location, window: { opener }, URLSearchParams, setTimeout() {} });
+    return result;
+  }
+
+  assert.strictEqual(await authorize({ status: 'success', path: JSON.stringify(['/vol1/data']) }), '/vol1/data');
+  assert.strictEqual(await authorize({ status: 'cancel' }), null);
+  await assert.rejects(authorize({ status: 'error', error: 'access_denied' }), /未授予.*access_denied/);
+  await assert.rejects(authorize({ status: 'success' }), /未返回有效的文件路径/);
 
   console.log('path-picker tests passed');
 }

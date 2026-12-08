@@ -194,8 +194,17 @@
             !data || data.type !== "qb:pick" || data.state !== state) {
           return;
         }
-        var path = data.status === "success" && Array.isArray(data.paths) ? data.paths[0] : null;
-        finish(path, data.status === "success" || data.status === "cancel" ? null : new Error("fnOS 文件授权失败"));
+        if (data.status === "cancel") {
+          finish(null);
+        } else if (data.status === "success") {
+          var path = Array.isArray(data.paths) ? data.paths[0] : null;
+          finish(path, isValidPath(path) ? null : new Error("fnOS 未返回有效的文件路径"));
+        } else if (data.error === "access_denied") {
+          finish(null, new Error("fnOS 未授予 qBittorrent 访问所选路径的权限（access_denied）"));
+        } else {
+          var code = typeof data.error === "string" && /^[a-z0-9_-]{1,64}$/i.test(data.error) ? data.error : "";
+          finish(null, new Error("fnOS 文件授权失败" + (code ? "（" + code + "）" : "（未返回错误代码）")));
+        }
       }
 
       window.addEventListener("message", receive);
