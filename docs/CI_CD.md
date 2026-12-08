@@ -20,7 +20,7 @@ Release 不是独立工作流，而是 `build-and-release.yml` 的 `release` job
 - VueTorrent 版本与 `vuetorrent.zip` SHA256；
 - fnpack 版本及各构建平台二进制的 SHA256。
 
-CI 与 `build.py` 按版本锁下载并校验上游资产，包含缓存命中。`manifest` 采用 `x.y.z-N`，前三段与 qBittorrent 的锁定版本一致，`N` 是本仓库修订号。过渡版使用旧的 `x.y.z.N` 格式。
+CI 与 `build.py` 按版本锁下载并校验上游资产，包含缓存命中。`manifest` 采用 `x.y.z.N`，前三段与 qBittorrent 的锁定版本一致，`N` 是本仓库修订号。打包使用支持四段版本号的 fnpack 1.2.3，以兼容从旧包覆盖安装。
 
 Rust 网关使用 `x86_64-unknown-linux-musl` / `aarch64-unknown-linux-musl` target 编译。CI 检查 `cargo fmt`、`cargo clippy -D warnings`、`cargo test`，并断言网关和 qBittorrent 均为无 `PT_INTERP`、无 `DT_NEEDED` 的静态 ELF。运行目录只包含 `qbittorrent-nox` 与 `qbittorrent-gateway`，不再打包 `gateway-proxy.py`、`mcp-server.py`、`qbt_password.py` 或其他 Python 文件。
 
@@ -44,7 +44,7 @@ GitHub release asset 的官方 `digest` 优先用于写入版本锁；旧 releas
 
 | 上游情况 | 处理 |
 | --- | --- |
-| qBittorrent 版本更高 | `version = <上游版本>-0` |
+| qBittorrent 版本更高 | `version = <上游版本>.0` |
 | qBittorrent 相同，libtorrent 更高 | 修订号 +1 |
 | qBittorrent/libtorrent 相同，VueTorrent 更高 | 修订号 +1 |
 | 版本相同但发布资产 SHA256 改变 | 修订号 +1 |

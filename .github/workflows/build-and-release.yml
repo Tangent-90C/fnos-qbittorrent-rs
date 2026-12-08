@@ -366,11 +366,11 @@ jobs:
           for asset in "${ARTIFACTS[@]}"; do
             test -f "$asset"
           done
-          # The dotted bridge stays discoverable by installed versions that sort 5.3.1-N as a downgrade.
+          # Keep a dotted release discoverable to older clients that use /releases/latest.
           latest=()
           case "$TAG" in
             v5.3.1-*) latest=(--latest=false) ;;
-            v5.3.1.3) latest=(--latest) ;;
+            v5.3.1.*) latest=(--latest) ;;
           esac
           if uploaded=$(gh release view "$TAG" --json assets --jq '.assets[].name'); then
             for asset in "${ARTIFACTS[@]}"; do
